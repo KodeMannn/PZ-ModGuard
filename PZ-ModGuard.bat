@@ -1,6 +1,6 @@
 <# :
 @echo off
-title "Project Zomboid - Java and Binary Mod Guard v2.9.6"
+title "Project Zomboid - Java and Binary Mod Guard v2.9.7"
 color 0F
 set "PZMG_SELF=%~f0"
 set "PZMG_PROFILE="
@@ -46,7 +46,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 2.9.6                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 2.9.7                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -570,10 +570,12 @@ $scopedWhitelist = @(
     "$wsViewpoint|viewpoint/addons/*|defineHiddenClass",
     "$wsViewpoint|viewpoint/addons/patch/Installer.class|java/lang/instrument/Instrumentation.retransformClasses",
 
-    # Viewpoint - 3D Working TVs & Radios: video decoding engine launcher, yt-dlp playlist resolver, oEmbed title queries
+    # Viewpoint - 3D Working TVs & Radios: video decoding engine launcher, yt-dlp playlist resolver, oEmbed title queries, local video folder picker & track prober
     "$wsViewpointTV|*com/viewpoint/tv/TVEngineLauncher.class|java/lang/ProcessBuilder.start",
     "$wsViewpointTV|*com/viewpoint/tv/TVManager.class|java/lang/ProcessBuilder.start",
     "$wsViewpointTV|*com/viewpoint/tv/TVManager.class|java/net/URL.openConnection",
+    "$wsViewpointTV|*com/viewpoint/tv/TVLocalVideos.class|powershell.exe",
+    "$wsViewpointTV|*com/viewpoint/tv/TVLocalVideos.class|java/lang/ProcessBuilder.start",
     "$wsViewpointTV|*tv_engine.bin|native",
     "$wsViewpointTV|*yt-dlp.bin|native",
     "$wsViewpointTV|*ffmpeg.bin|native",

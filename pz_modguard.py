@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 2.9.6
+Version 2.9.7
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -30,7 +30,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "2.9.6"
+VERSION = "2.9.7"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -259,10 +259,12 @@ SCOPED_WHITELIST = [
     f"{WS_VIEWPOINT}|viewpoint/addons/*|defineHiddenClass",
     f"{WS_VIEWPOINT}|viewpoint/addons/patch/Installer.class|java/lang/instrument/Instrumentation.retransformClasses",
 
-    # Viewpoint - 3D Working TVs & Radios: video decoding engine launcher, yt-dlp playlist resolver, oEmbed title queries
+    # Viewpoint - 3D Working TVs & Radios: video decoding engine launcher, yt-dlp playlist resolver, oEmbed title queries, local video folder picker & track prober
     f"{WS_VIEWPOINT_TV}|*com/viewpoint/tv/TVEngineLauncher.class|java/lang/ProcessBuilder.start",
     f"{WS_VIEWPOINT_TV}|*com/viewpoint/tv/TVManager.class|java/lang/ProcessBuilder.start",
     f"{WS_VIEWPOINT_TV}|*com/viewpoint/tv/TVManager.class|java/net/URL.openConnection",
+    f"{WS_VIEWPOINT_TV}|*com/viewpoint/tv/TVLocalVideos.class|powershell.exe",
+    f"{WS_VIEWPOINT_TV}|*com/viewpoint/tv/TVLocalVideos.class|java/lang/ProcessBuilder.start",
     f"{WS_VIEWPOINT_TV}|*tv_engine.bin|native",
     f"{WS_VIEWPOINT_TV}|*yt-dlp.bin|native",
     f"{WS_VIEWPOINT_TV}|*ffmpeg.bin|native",
