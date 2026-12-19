@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 2.9.5
+Version 2.9.6
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -30,7 +30,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "2.9.5"
+VERSION = "2.9.6"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -104,6 +104,7 @@ WS_GRIDRV = "ws:3820158673"
 WS_ISOMETRIC_NO_MORE = "ws:3819166046"
 WS_LIVING_NPC = "ws:3820700754"
 WS_BANDITS_W1 = "ws:3403180543"
+WS_VP_ISOMETRIC = "ws:3842962628"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 KNOWN_NATIVE_FRAMEWORKS = {
@@ -300,6 +301,10 @@ SCOPED_WHITELIST = [
 
     # Project Viewpoint - Isometric No More: 3D world interaction null-safety retransformation
     f"{WS_ISOMETRIC_NO_MORE}|inm/NativeMenuSafety.class|java/lang/instrument/Instrumentation.retransformClasses",
+
+    # Viewpoint Isometric Plus & 3D: local jar: URL SHA-256 compatibility check against Viewpoint.jar (no network I/O)
+    f"{WS_VP_ISOMETRIC}|vpiso/Main.class|java/net/URL.openConnection",
+    f"{WS_VP_ISOMETRIC}|vpiso/Main.class|java/net/URL.openStream",
 
     # LivingNPC: Co-op host server bootstrap (-agentlib:zbNative) and friendly companion LOS fear filter
     f"{WS_LIVING_NPC}|*lnpc/childvisual/HostLaunch.class|java/lang/ProcessBuilder.start",

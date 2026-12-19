@@ -1,6 +1,6 @@
 <# :
 @echo off
-title "Project Zomboid - Java and Binary Mod Guard v2.9.5"
+title "Project Zomboid - Java and Binary Mod Guard v2.9.6"
 color 0F
 set "PZMG_SELF=%~f0"
 set "PZMG_PROFILE="
@@ -46,7 +46,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 2.9.5                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 2.9.6                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -412,6 +412,7 @@ $wsGridRV      = "ws:3820158673"
 $wsIsometricNoMore = "ws:3819166046"
 $wsLivingNPC   = "ws:3820700754"
 $wsBanditsW1   = "ws:3403180543"
+$wsVPIsometric = "ws:3842962628"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 $knownNativeFrameworks = @{
@@ -611,6 +612,10 @@ $scopedWhitelist = @(
 
     # Project Viewpoint - Isometric No More: 3D world interaction null-safety retransformation
     "$wsIsometricNoMore|inm/NativeMenuSafety.class|java/lang/instrument/Instrumentation.retransformClasses",
+
+    # Viewpoint Isometric Plus & 3D: local jar: URL SHA-256 compatibility check against Viewpoint.jar (no network I/O)
+    "$wsVPIsometric|vpiso/Main.class|java/net/URL.openConnection",
+    "$wsVPIsometric|vpiso/Main.class|java/net/URL.openStream",
 
     # LivingNPC: Co-op host server bootstrap (-agentlib:zbNative) and friendly companion LOS fear filter
     "$wsLivingNPC|*lnpc/childvisual/HostLaunch.class|java/lang/ProcessBuilder.start",
