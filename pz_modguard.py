@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 2.9.8
+Version 2.9.9
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -30,7 +30,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "2.9.8"
+VERSION = "2.9.9"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -319,19 +319,31 @@ SCOPED_WHITELIST = [
     f"{WS_LIVING_NPC}|*lnpc/childvisual/HostLaunch.class|java/lang/instrument/Instrumentation.retransformClasses",
     f"{WS_LIVING_NPC}|*lnpc/childvisual/CompanionFearPatch.class|java/lang/instrument/Instrumentation.retransformClasses",
 
-    # PZO Engine Optimizer (prop11/PZO-Launcher): native AVX2 engine agent, GitHub updater, update dialog, mod loader
+    # PZO Engine Optimizer (prop11/PZO-Launcher): native/FFM engine agent, GitHub updater, dialogs, mod loader
     "pzo|*com/pzoptimizer/UpdateDialog.class|powershell.exe",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/lang/ProcessBuilder.start",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/net/URL.openConnection",
     "pzo|*com/pzoptimizer/UpdateChecker.class|java/net/URL.openConnection",
+    "pzo|*com/pzoptimizer/RemoteCompatList.class|java/net/URL.openConnection",
+    "pzo|*com/pzoptimizer/CrashWindow.class|powershell.exe",
+    "pzo|*com/pzoptimizer/GpuPreference.class|java/lang/ProcessBuilder.start",
+    "pzo|*com/pzoptimizer/ReportBundle.class|java/lang/ProcessBuilder.start",
+    "pzo|*com/pzoptimizer/WindowsCrashEvents.class|java/lang/ProcessBuilder.start",
     "pzo|*com/pzoptimizer/JavaModLoader.class|java/net/URLClassLoader.<init>",
     "pzo|*com/pzoptimizer/PZOEngineBridge.class|java/lang/Runtime.exec",
     "pzo|*com/pzoptimizer/PZOEntrypoint.class|java/lang/Runtime.exec",
     "pzo|*com/pzoptimizer/PZOEngineBridge.class|java/awt/Desktop.open",
     "pzo|*com/pzoptimizer/PZOEntrypoint.class|java/awt/Desktop.browse",
     "pzo|*com/pzoptimizer/PZONative.class|java/lang/System.load*",
+    "pzo|*com/pzoptimizer/AgentSelfLoader.class|java/lang/System.load",
     "pzo|*com/pzoptimizer/server/LinuxSteamServerSanitizer.class|java/lang/System.load",
+    "pzo|*com/pzoptimizer/WinApi.class|java/lang/foreign/Linker.nativeLinker",
+    "pzo|*com/pzoptimizer/FastJavaCalls.class|defineHiddenClass",
+    "pzo|*com/pzoptimizer/LuaJit.class|defineHiddenClass",
     "pzo|*com/pzoptimizer/PZOptimAgent.class|java/lang/instrument/Instrumentation.retransformClasses",
+    "pzo|*com/pzoptimizer/LateRetransform.class|java/lang/instrument/Instrumentation.retransformClasses",
+    "pzo|*com/pzoptimizer/MissedClasses.class|java/lang/instrument/Instrumentation.retransformClasses",
+    "pzo|*com/pzoptimizer/ServerSaveRepair.class|java/lang/instrument/Instrumentation.retransformClasses",
     "pzo|*com/pzoptimizer/*.class|sun/misc/Unsafe"
 ]
 
@@ -1579,10 +1591,14 @@ def main(profile=None):
                         try:
                             cfg = json.loads(cfg_path.read_text(encoding="utf-8", errors="ignore"))
                             mc = str(cfg.get("mainClass", "")).strip()
+                            cp_list = [str(c) for c in cfg.get("classpath", [])]
                             if mc and mc not in ("zombie.gameStates.MainScreenState", "zombie/gameStates/MainScreenState"):
-                                scan.finding("critical", f"[CRITICAL] Hijacked mainClass in {cfg_name}: {mc}")
+                                if mc in ("com.pzoptimizer.PZOEntrypoint", "com/pzoptimizer/PZOEntrypoint") and any(os.path.basename(c).lower() == "pzoptimengine.jar" for c in cp_list):
+                                    scan.finding("info", f"[i] Notice: Known framework mainClass in {cfg_name}: {mc} (PZO Engine Optimizer)")
+                                else:
+                                    scan.finding("critical", f"[CRITICAL] Hijacked mainClass in {cfg_name}: {mc}")
                             scan.jvm_options(" ".join(cfg.get("vmArgs", [])), cfg_name)
-                            for cp in cfg.get("classpath", []):
+                            for cp in cp_list:
                                 if cp and cp != "." and cp not in STOCK_PZ_JARS:
                                     scan.finding("info", f"[i] Notice: Launcher classpath includes '{cp}' (scanned below)")
                         except Exception:

@@ -1,6 +1,6 @@
 <# :
 @echo off
-title "Project Zomboid - Java and Binary Mod Guard v2.9.8"
+title "Project Zomboid - Java and Binary Mod Guard v2.9.9"
 color 0F
 set "PZMG_SELF=%~f0"
 set "PZMG_PROFILE="
@@ -46,7 +46,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 2.9.8                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 2.9.9                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -630,19 +630,31 @@ $scopedWhitelist = @(
     "$wsLivingNPC|*lnpc/childvisual/HostLaunch.class|java/lang/instrument/Instrumentation.retransformClasses",
     "$wsLivingNPC|*lnpc/childvisual/CompanionFearPatch.class|java/lang/instrument/Instrumentation.retransformClasses",
 
-    # PZO Engine Optimizer (prop11/PZO-Launcher): native AVX2 engine agent, GitHub updater, update dialog, mod loader
+    # PZO Engine Optimizer (prop11/PZO-Launcher): native/FFM engine agent, GitHub updater, dialogs, mod loader
     "pzo|*com/pzoptimizer/UpdateDialog.class|powershell.exe",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/lang/ProcessBuilder.start",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/net/URL.openConnection",
     "pzo|*com/pzoptimizer/UpdateChecker.class|java/net/URL.openConnection",
+    "pzo|*com/pzoptimizer/RemoteCompatList.class|java/net/URL.openConnection",
+    "pzo|*com/pzoptimizer/CrashWindow.class|powershell.exe",
+    "pzo|*com/pzoptimizer/GpuPreference.class|java/lang/ProcessBuilder.start",
+    "pzo|*com/pzoptimizer/ReportBundle.class|java/lang/ProcessBuilder.start",
+    "pzo|*com/pzoptimizer/WindowsCrashEvents.class|java/lang/ProcessBuilder.start",
     "pzo|*com/pzoptimizer/JavaModLoader.class|java/net/URLClassLoader.<init>",
     "pzo|*com/pzoptimizer/PZOEngineBridge.class|java/lang/Runtime.exec",
     "pzo|*com/pzoptimizer/PZOEntrypoint.class|java/lang/Runtime.exec",
     "pzo|*com/pzoptimizer/PZOEngineBridge.class|java/awt/Desktop.open",
     "pzo|*com/pzoptimizer/PZOEntrypoint.class|java/awt/Desktop.browse",
     "pzo|*com/pzoptimizer/PZONative.class|java/lang/System.load*",
+    "pzo|*com/pzoptimizer/AgentSelfLoader.class|java/lang/System.load",
     "pzo|*com/pzoptimizer/server/LinuxSteamServerSanitizer.class|java/lang/System.load",
+    "pzo|*com/pzoptimizer/WinApi.class|java/lang/foreign/Linker.nativeLinker",
+    "pzo|*com/pzoptimizer/FastJavaCalls.class|defineHiddenClass",
+    "pzo|*com/pzoptimizer/LuaJit.class|defineHiddenClass",
     "pzo|*com/pzoptimizer/PZOptimAgent.class|java/lang/instrument/Instrumentation.retransformClasses",
+    "pzo|*com/pzoptimizer/LateRetransform.class|java/lang/instrument/Instrumentation.retransformClasses",
+    "pzo|*com/pzoptimizer/MissedClasses.class|java/lang/instrument/Instrumentation.retransformClasses",
+    "pzo|*com/pzoptimizer/ServerSaveRepair.class|java/lang/instrument/Instrumentation.retransformClasses",
     "pzo|*com/pzoptimizer/*.class|sun/misc/Unsafe"
 )
 
@@ -1453,11 +1465,17 @@ if ($doScanGameRoot) {
                     try {
                         $cfg = Get-Content -LiteralPath $jsonPath -Raw | ConvertFrom-Json
                         $mc = "$($cfg.mainClass)".Trim()
+                        $cpList = @($cfg.classpath)
                         if ($mc -and $mc -notin @("zombie.gameStates.MainScreenState", "zombie/gameStates/MainScreenState")) {
-                            Write-Finding "critical" "[CRITICAL] Hijacked mainClass in ${cfgName}: $mc"
+                            $hasPzoJar = ($cpList | Where-Object { $_ -and ([System.IO.Path]::GetFileName("$_") -ieq "PZOptimEngine.jar") }).Count -gt 0
+                            if ($mc -in @("com.pzoptimizer.PZOEntrypoint", "com/pzoptimizer/PZOEntrypoint") -and $hasPzoJar) {
+                                Write-Finding "info" "[i] Notice: Known framework mainClass in ${cfgName}: $mc (PZO Engine Optimizer)"
+                            } else {
+                                Write-Finding "critical" "[CRITICAL] Hijacked mainClass in ${cfgName}: $mc"
+                            }
                         }
                         if ($cfg.vmArgs) { Test-JvmOptions ($cfg.vmArgs -join ' ') $cfgName }
-                        foreach ($cp in @($cfg.classpath)) {
+                        foreach ($cp in $cpList) {
                             if ($cp -and $cp -ne "." -and $stockPzJars -notcontains $cp) {
                                 Write-Finding "info" "[i] Notice: Launcher classpath includes '$cp' (scanned below)"
                             }
