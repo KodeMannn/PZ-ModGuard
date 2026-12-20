@@ -1,6 +1,6 @@
 <# :
 @echo off
-title "Project Zomboid - Java and Binary Mod Guard v2.9.7"
+title "Project Zomboid - Java and Binary Mod Guard v2.9.8"
 color 0F
 set "PZMG_SELF=%~f0"
 set "PZMG_PROFILE="
@@ -46,7 +46,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 2.9.7                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 2.9.8                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -413,6 +413,7 @@ $wsIsometricNoMore = "ws:3819166046"
 $wsLivingNPC   = "ws:3820700754"
 $wsBanditsW1   = "ws:3403180543"
 $wsVPIsometric = "ws:3842962628"
+$wsBetterCarPhysics = "ws:2909035179"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 $knownNativeFrameworks = @{
@@ -426,6 +427,11 @@ $knownFrameworksFound = [System.Collections.Generic.List[string]]::new()
 
 # Install manifests ("relative/path sha256" per line) that mods write into the game folder for their class overrides
 $installManifests = @{ "pzopt-installed.txt" = $wsPzOpt }
+
+# Workshop mods that legitimately install loose .class overrides into the game folder without a manifest file
+$manualClassOverrideScopes = @{
+    $wsBetterCarPhysics = "Better Car Physics"
+}
 
 $knownDevScripts = @(
     "$wsCarPhysics|build.ps1",
@@ -1291,9 +1297,11 @@ function Add-ModFiles($root, $collectJars, $collectClasses, $collectNatives) {
             }
         }
         elseif ($collectNatives -and $nativeExts -contains $ext -and $f.FullName -ne $selfPath) { $modNatives.Add($f) }
-        # Jars / native binaries / scripts inside Workshop items: byte-identical copies in a game folder inherit their scope
-        if ($doScanGameRoot -and ($ext -eq ".jar" -or $nativeExts -contains $ext) -and (Get-WorkshopScope $f.FullName)) {
-            $workshopHashes[(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()] = Get-WorkshopScope $f.FullName
+        # Jars / native binaries / scripts inside Workshop items (and known manual-install .class overrides):
+        # byte-identical copies in a game folder inherit their scope
+        $wsScope = Get-WorkshopScope $f.FullName
+        if ($doScanGameRoot -and $wsScope -and ($ext -eq ".jar" -or $nativeExts -contains $ext -or ($ext -eq ".class" -and $manualClassOverrideScopes.ContainsKey($wsScope)))) {
+            $workshopHashes[(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()] = $wsScope
         }
     }
 }
@@ -1605,6 +1613,7 @@ if ($gameRootClasses.Count -gt 0) {
     $byScope = @{}
     $modified = [System.Collections.Generic.List[string]]::new()
     $unmanaged = [System.Collections.Generic.List[string]]::new()
+    $verifiedManual = @{}
     $cIdx = 0
     foreach ($cf in $gameRootClasses) {
         $cIdx++
@@ -1614,10 +1623,20 @@ if ($gameRootClasses.Count -gt 0) {
         try { $bytes = [System.IO.File]::ReadAllBytes($cf.FullName) } catch { continue }
         $gm = ($targets.GameRoot | Where-Object { $cf.FullName.StartsWith("$_\", [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
         $rel = $cf.FullName.Substring($gm.Length + 1).Replace('\', '/')
+        $fileHash = [PzmgClassFile]::Sha256($bytes)
         $scope = ""
         $m = $manifestFiles[$cf.FullName.ToLower()]
-        if (-not $m) { $unmanaged.Add($cf.FullName) }
-        elseif ($m[0] -ne [PzmgClassFile]::Sha256($bytes)) { $modified.Add($cf.FullName) }
+        if (-not $m) {
+            $wsScope = if ($workshopHashes.ContainsKey($fileHash)) { $workshopHashes[$fileHash] } else { "" }
+            if ($wsScope -and $manualClassOverrideScopes.ContainsKey($wsScope)) {
+                $scope = $wsScope
+                if (-not $verifiedManual.ContainsKey($wsScope)) { $verifiedManual[$wsScope] = [System.Collections.Generic.List[string]]::new() }
+                $verifiedManual[$wsScope].Add($cf.FullName)
+            } else {
+                $unmanaged.Add($cf.FullName)
+            }
+        }
+        elseif ($m[0] -ne $fileHash) { $modified.Add($cf.FullName) }
         else { $scope = $m[1] }
         if (-not $byScope.ContainsKey($scope)) { $byScope[$scope] = [System.Collections.Generic.List[object]]::new() }
         Add-ClassHits $byScope[$scope] $bytes $rel
@@ -1625,6 +1644,14 @@ if ($gameRootClasses.Count -gt 0) {
     Clear-ModProgressBar
 
     foreach ($f in $modified) { Write-Finding "critical" "[CRITICAL] Game folder class changed since its mod installed it: $f" }
+    foreach ($wsScope in $verifiedManual.Keys) {
+        $owner = $manualClassOverrideScopes[$wsScope]
+        $paths = $verifiedManual[$wsScope]
+        $msg = "  [i] Notice: $($paths.Count) verified game folder class override(s) identical to $owner ($wsScope):"
+        Write-Host $msg -ForegroundColor Cyan
+        $reportLines.Add($msg)
+        $paths | Select-Object -First 10 | ForEach-Object { Write-Host "    [i] $_" -ForegroundColor DarkCyan; $reportLines.Add("    - $_") }
+    }
     if ($unmanaged.Count -gt 0) {
         Write-Finding "warning" "[WARNING / SUSPICIOUS] $($unmanaged.Count) game folder class override(s) not listed in any install manifest:"
         $unmanaged | Select-Object -First 10 | ForEach-Object { Write-Host "    [*] $_" -ForegroundColor Yellow; $reportLines.Add("    - $_") }

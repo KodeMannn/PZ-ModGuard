@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 2.9.7
+Version 2.9.8
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -30,7 +30,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "2.9.7"
+VERSION = "2.9.8"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -105,6 +105,7 @@ WS_ISOMETRIC_NO_MORE = "ws:3819166046"
 WS_LIVING_NPC = "ws:3820700754"
 WS_BANDITS_W1 = "ws:3403180543"
 WS_VP_ISOMETRIC = "ws:3842962628"
+WS_BETTER_CAR_PHYSICS = "ws:2909035179"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 KNOWN_NATIVE_FRAMEWORKS = {
@@ -119,6 +120,11 @@ KNOWN_NATIVE_FRAMEWORKS = {
 
 # Install manifests ("relative/path sha256" per line) that mods write into the game folder for their class overrides
 INSTALL_MANIFESTS = {"pzopt-installed.txt": WS_PZOPT}
+
+# Workshop mods that legitimately install loose .class overrides into the game folder without a manifest file
+MANUAL_CLASS_OVERRIDE_SCOPES = {
+    WS_BETTER_CAR_PHYSICS: "Better Car Physics"
+}
 
 KNOWN_DEV_SCRIPTS = [
     f"{WS_CARPHYSICS}|build.ps1",
@@ -1494,9 +1500,11 @@ def main(profile=None):
                         pass
             elif natives and norm(f) not in SELF_PATHS:
                 mod_natives.append(f)
-            # Jars / native binaries / scripts inside Workshop items: byte-identical copies in a game folder inherit their scope
-            if do_scan_game_root and (ext == ".jar" or ext in NATIVE_EXTS) and get_workshop_scope(f):
-                WORKSHOP_HASHES[sha256_file(f)] = get_workshop_scope(f)
+            # Jars / native binaries / scripts inside Workshop items (and known manual-install .class overrides):
+            # byte-identical copies in a game folder inherit their scope
+            ws_scope = get_workshop_scope(f)
+            if do_scan_game_root and ws_scope and (ext == ".jar" or ext in NATIVE_EXTS or (ext == ".class" and ws_scope in MANUAL_CLASS_OVERRIDE_SCOPES)):
+                WORKSHOP_HASHES[sha256_file(f)] = ws_scope
 
     if custom_path:
         cp = Path(custom_path)
@@ -1664,7 +1672,7 @@ def main(profile=None):
     if game_root_classes:
         print(f"\n{COLOR_GRAY}Scanning {len(game_root_classes)} Game Folder Code Overrides...{COLOR_RESET}")
         by_scope = {}
-        modified, unmanaged = [], []
+        modified, unmanaged, verified_manual = [], [], []
         for idx, cf in enumerate(game_root_classes, 1):
             if idx % 50 == 0 or idx == len(game_root_classes):
                 show_progress_bar(idx, len(game_root_classes), "Checking game folder classes")
@@ -1674,11 +1682,17 @@ def main(profile=None):
                 continue
             gm = next((g for g in targets["GameRoot"] if norm(cf).startswith(norm(g) + os.sep)), str(cf.parent))
             rel = os.path.relpath(cf, gm).replace(os.sep, '/')
+            file_hash = hashlib.sha256(data).hexdigest()
             scope = ""
             m = MANIFEST_FILES.get(norm(cf))
             if not m:
-                unmanaged.append(str(cf))
-            elif m[0] != hashlib.sha256(data).hexdigest():
+                ws_scope = WORKSHOP_HASHES.get(file_hash, "")
+                if ws_scope in MANUAL_CLASS_OVERRIDE_SCOPES:
+                    scope = ws_scope
+                    verified_manual.append((str(cf), ws_scope))
+                else:
+                    unmanaged.append(str(cf))
+            elif m[0] != file_hash:
                 modified.append(str(cf))
             else:
                 scope = m[1]
@@ -1687,6 +1701,18 @@ def main(profile=None):
 
         for f in modified:
             scan.finding("critical", f"[CRITICAL] Game folder class changed since its mod installed it: {f}")
+        if verified_manual:
+            by_owner = {}
+            for path_str, ws_scope in verified_manual:
+                by_owner.setdefault(ws_scope, []).append(path_str)
+            for ws_scope, paths in by_owner.items():
+                owner = MANUAL_CLASS_OVERRIDE_SCOPES[ws_scope]
+                msg = f"  [i] Notice: {len(paths)} verified game folder class override(s) identical to {owner} ({ws_scope}):"
+                print(f"{COLOR_CYAN}{msg}{COLOR_RESET}")
+                report_lines.append(msg)
+                for p_str in paths[:10]:
+                    print(f"    {COLOR_DARK_CYAN}[i] {p_str}{COLOR_RESET}")
+                    report_lines.append(f"    - {p_str}")
         if unmanaged:
             scan.finding("warning", f"[WARNING / SUSPICIOUS] {len(unmanaged)} game folder class override(s) not listed in any install manifest:")
             for f in unmanaged[:10]:
