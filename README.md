@@ -24,7 +24,7 @@ Starting in Build 42, Project Zomboid mods can execute compiled Java bytecode (`
 ## ⚡ Quick Start
 
 ### 🪟 Windows
-1. **Download**: Grab [`PZ-ModGuard.bat`](https://github.com/KodeMannn/PZ-ModGuard/releases/latest) (single-file, zero dependencies).
+1. **Download**: Grab [`PZ-ModGuard-Windows.zip`](https://github.com/KodeMannn/PZ-ModGuard/releases/latest) (contains `PZ-ModGuard.bat` and `PZ-ModGuard.ps1`, zero dependencies) and extract both files into the same folder.
 2. **Run**: Double-click `PZ-ModGuard.bat` anywhere on your computer (desktop, workshop folder, or downloads).
 3. **Choose Profile**: Press **[ENTER]** for the default **Quick Scan** (~1.5s), or select **[2] Full Deep Scan** to include the core game engine.
 4. **Play Safe**: Review the color-coded report before launching Project Zomboid.
@@ -41,7 +41,7 @@ Starting in Build 42, Project Zomboid mods can execute compiled Java bytecode (`
 3. **Choose Profile**: Press **[ENTER]** for **Quick Scan** or select **[2] Full Deep Scan**.
 4. **Optional, recommended**: Run it again and choose **[6] Auto-Scan Setup** to scan automatically every time you start Project Zomboid from Steam ([details](#-scan-automatically-before-every-launch-steam)).
 
-> **Zero Dependencies:** Requires no `pip`, no Node.js, and no external packages. Runs out-of-the-box on Windows 10 & 11 via native PowerShell-Batch polyglot, and on Linux/SteamOS via Python 3's built-in standard library (pre-installed on SteamOS and all standard Linux distros).
+> **Zero Dependencies:** Requires no `pip`, no Node.js, and no external packages. Runs out-of-the-box on Windows 10 & 11 via a clean `PZ-ModGuard.bat` launcher invoking `PZ-ModGuard.ps1` directly with `-File` (no `Invoke-Expression`), and on Linux/SteamOS via Python 3's built-in standard library (pre-installed on SteamOS and all standard Linux distros).
 
 ---
 
@@ -81,7 +81,7 @@ PZ-ModGuard features 5 selectable scan profiles and 2 Steam automation tools:
 
 ## 🔍 Key Features
 
-* **⚡ Ultra-Fast In-Memory Engine:** Windows polyglot compiles an in-memory C# parser (`Add-Type`) and Linux executes native Python 3, scanning thousands of compiled classes per second and completing full audits in ~3 to 8 seconds with zero external dependencies.
+* **⚡ Ultra-Fast In-Memory Engine:** Windows (`PZ-ModGuard.ps1`) compiles an in-memory C# parser (`Add-Type`) and Linux executes native Python 3, scanning thousands of compiled classes per second and completing full audits in ~3 to 8 seconds with zero external dependencies.
 * **🎮 Deep Base Engine Audit (`projectzomboid.jar`):** Audits all 23,800+ core game engine classes for trojans and backdoors without triggering false alarms on official engine code, while identifying 3rd-party injected mod packages (such as ZombieBuddy).
 * **🌐 Universal Platform & GOG Support:** Full compatibility with:
   * **Steam Workshop** (`steamapps/workshop/content/108600`) across all drives (`C:`, `D:`, `E:`, external NVMe SSDs).
