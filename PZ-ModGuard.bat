@@ -1,5 +1,5 @@
 @echo off
-title "Project Zomboid - Java and Binary Mod Guard v2.10.1"
+title "Project Zomboid - Java and Binary Mod Guard v2.10.2"
 color 0F
 set "PZMG_SELF=%~f0"
 set "PZMG_SCRIPT=%~dp0PZ-ModGuard.ps1"
