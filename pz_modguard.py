@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 2.10.0
+Version 2.10.1
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -30,7 +30,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "2.10.0"
+VERSION = "2.10.1"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -106,6 +106,7 @@ WS_LIVING_NPC = "ws:3820700754"
 WS_BANDITS_W1 = "ws:3403180543"
 WS_VP_ISOMETRIC = "ws:3842962628"
 WS_BETTER_CAR_PHYSICS = "ws:2909035179"
+WS_LAST_ONES_STANDING = "ws:3830310103"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 KNOWN_NATIVE_FRAMEWORKS = {
@@ -144,7 +145,8 @@ KNOWN_DEV_SCRIPTS = [
     f"{WS_LIVING_NPC}|Stop-Player2Bridge.ps1",
     f"{WS_BANDITS_W1}|script.ps1",
     f"{WS_BANDITS_W1}|makesoundfile.ps1",
-    f"{WS_BANDITS_W1}|makesoundtable.ps1"
+    f"{WS_BANDITS_W1}|makesoundtable.ps1",
+    f"{WS_LAST_ONES_STANDING}|LOS_Voice.ps1"
 ]
 
 # Tier 1: matched against string literals in the class
@@ -318,6 +320,15 @@ SCOPED_WHITELIST = [
     f"{WS_LIVING_NPC}|*lnpc/childvisual/HostLaunch.class|java/lang/ProcessBuilder.start",
     f"{WS_LIVING_NPC}|*lnpc/childvisual/HostLaunch.class|java/lang/instrument/Instrumentation.retransformClasses",
     f"{WS_LIVING_NPC}|*lnpc/childvisual/CompanionFearPatch.class|java/lang/instrument/Instrumentation.retransformClasses",
+
+    # Last Ones Standing - The 1993 Survivors: offline Windows TTS (SpeechSynthesizer), push-to-talk key polling (user32), bundled Vosk DLLs
+    f"{WS_LAST_ONES_STANDING}|*lastonesstanding/zb/Speak.class|powershell.exe",
+    f"{WS_LAST_ONES_STANDING}|*lastonesstanding/zb/Speak.class|java/lang/ProcessBuilder.start",
+    f"{WS_LAST_ONES_STANDING}|*lastonesstanding/zb/Listen.class|com/sun/jna/Native.load",
+    f"{WS_LAST_ONES_STANDING}|*win32-x86-64/libvosk.dll|native",
+    f"{WS_LAST_ONES_STANDING}|*win32-x86-64/libstdc++-6.dll|native",
+    f"{WS_LAST_ONES_STANDING}|*win32-x86-64/libgcc_s_seh-1.dll|native",
+    f"{WS_LAST_ONES_STANDING}|*win32-x86-64/libwinpthread-1.dll|native",
 
     # PZO Engine Optimizer (prop11/PZO-Launcher): native/FFM engine agent, GitHub updater, dialogs, mod loader
     "pzo|*com/pzoptimizer/UpdateDialog.class|powershell.exe",

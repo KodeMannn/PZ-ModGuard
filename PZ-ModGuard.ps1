@@ -1,6 +1,6 @@
 # =================================================================
 # Project Zomboid - Advanced Java & Binary Mod Guard
-# Version 2.10.0
+# Version 2.10.1
 # Standalone PowerShell scanner invoked by PZ-ModGuard.bat (-File).
 # DISCLAIMER: Provided 'AS IS' for heuristic security analysis.
 # No scanner guarantees 100% threat detection. Mod at your risk.
@@ -14,7 +14,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 2.10.0                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 2.10.1                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -383,6 +383,7 @@ $wsLivingNPC   = "ws:3820700754"
 $wsBanditsW1   = "ws:3403180543"
 $wsVPIsometric = "ws:3842962628"
 $wsBetterCarPhysics = "ws:2909035179"
+$wsLastOnesStanding = "ws:3830310103"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 $knownNativeFrameworks = @{
@@ -416,7 +417,8 @@ $knownDevScripts = @(
     "$wsLivingNPC|Stop-Player2Bridge.ps1",
     "$wsBanditsW1|script.ps1",
     "$wsBanditsW1|makesoundfile.ps1",
-    "$wsBanditsW1|makesoundtable.ps1"
+    "$wsBanditsW1|makesoundtable.ps1",
+    "$wsLastOnesStanding|LOS_Voice.ps1"
 )
 
 function Test-InScope($scope, $scopeList) {
@@ -598,6 +600,15 @@ $scopedWhitelist = @(
     "$wsLivingNPC|*lnpc/childvisual/HostLaunch.class|java/lang/ProcessBuilder.start",
     "$wsLivingNPC|*lnpc/childvisual/HostLaunch.class|java/lang/instrument/Instrumentation.retransformClasses",
     "$wsLivingNPC|*lnpc/childvisual/CompanionFearPatch.class|java/lang/instrument/Instrumentation.retransformClasses",
+
+    # Last Ones Standing - The 1993 Survivors: offline Windows TTS (SpeechSynthesizer), push-to-talk key polling (user32), bundled Vosk DLLs
+    "$wsLastOnesStanding|*lastonesstanding/zb/Speak.class|powershell.exe",
+    "$wsLastOnesStanding|*lastonesstanding/zb/Speak.class|java/lang/ProcessBuilder.start",
+    "$wsLastOnesStanding|*lastonesstanding/zb/Listen.class|com/sun/jna/Native.load",
+    "$wsLastOnesStanding|*win32-x86-64/libvosk.dll|native",
+    "$wsLastOnesStanding|*win32-x86-64/libstdc++-6.dll|native",
+    "$wsLastOnesStanding|*win32-x86-64/libgcc_s_seh-1.dll|native",
+    "$wsLastOnesStanding|*win32-x86-64/libwinpthread-1.dll|native",
 
     # PZO Engine Optimizer (prop11/PZO-Launcher): native/FFM engine agent, GitHub updater, dialogs, mod loader
     "pzo|*com/pzoptimizer/UpdateDialog.class|powershell.exe",
