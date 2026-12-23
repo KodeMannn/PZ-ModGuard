@@ -1,6 +1,6 @@
 # =================================================================
 # Project Zomboid - Advanced Java & Binary Mod Guard
-# Version 2.10.2
+# Version 3.0.0
 # Standalone PowerShell scanner invoked by PZ-ModGuard.bat (-File).
 # DISCLAIMER: Provided 'AS IS' for heuristic security analysis.
 # No scanner guarantees 100% threat detection. Mod at your risk.
@@ -14,7 +14,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 2.10.2                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 3.0.0                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -25,21 +25,181 @@ Write-Host "=================================================================" -
 # 1. JVM Class File Constant Pool Parser (compiled once at startup by the C# compiler built into Windows)
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+// Fast, zero-backtracking Aho-Corasick multi-pattern byte automaton (ASCII case-insensitive).
+// Scans 100+ MB binaries against 150+ ASCII + UTF-16LE patterns in a SINGLE linear pass.
+public sealed class PzmgMatcher {
+    private sealed class Node {
+        public Dictionary<byte, int> Next = new Dictionary<byte, int>();
+        public int Fail;
+        public List<int> Outputs;
+    }
+    private readonly List<Node> _nodes = new List<Node>();
+    private readonly string[] _labels;
+    private readonly int[] _rootNext = new int[256];
+    private readonly bool _foldCase;
+
+    public PzmgMatcher(string[] patterns, bool includeUtf16, bool foldCase) {
+        _foldCase = foldCase;
+        _nodes.Add(new Node());
+        var labels = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string p in patterns) {
+            if (string.IsNullOrEmpty(p) || !seen.Add(p)) continue;
+            int id = labels.Count;
+            labels.Add(p);
+            string pl = foldCase ? p.ToLowerInvariant() : p;
+            Insert(Encoding.GetEncoding("ISO-8859-1").GetBytes(pl), id);
+            if (includeUtf16) {
+                Insert(Encoding.Unicode.GetBytes(pl), id);
+            }
+        }
+        _labels = labels.ToArray();
+        Build();
+    }
+
+    private void Insert(byte[] pat, int id) {
+        int cur = 0;
+        for (int i = 0; i < pat.Length; i++) {
+            byte b = pat[i];
+            int nxt;
+            if (!_nodes[cur].Next.TryGetValue(b, out nxt)) {
+                nxt = _nodes.Count;
+                _nodes.Add(new Node());
+                _nodes[cur].Next[b] = nxt;
+            }
+            cur = nxt;
+        }
+        if (_nodes[cur].Outputs == null) _nodes[cur].Outputs = new List<int>();
+        _nodes[cur].Outputs.Add(id);
+    }
+
+    private void Build() {
+        var q = new Queue<int>();
+        for (int i = 0; i < 256; i++) _rootNext[i] = 0;
+        foreach (var kv in _nodes[0].Next) {
+            _rootNext[kv.Key] = kv.Value;
+            _nodes[kv.Value].Fail = 0;
+            q.Enqueue(kv.Value);
+        }
+        while (q.Count > 0) {
+            int u = q.Dequeue();
+            foreach (var kv in _nodes[u].Next) {
+                byte b = kv.Key;
+                int v = kv.Value;
+                int f = _nodes[u].Fail;
+                int fn;
+                while (f != 0 && !_nodes[f].Next.TryGetValue(b, out fn)) f = _nodes[f].Fail;
+                if (_nodes[f].Next.TryGetValue(b, out fn) && fn != v) _nodes[v].Fail = fn;
+                else _nodes[v].Fail = 0;
+                var fout = _nodes[_nodes[v].Fail].Outputs;
+                if (fout != null) {
+                    if (_nodes[v].Outputs == null) _nodes[v].Outputs = new List<int>(fout);
+                    else _nodes[v].Outputs.AddRange(fout);
+                }
+                q.Enqueue(v);
+            }
+        }
+    }
+
+    public void Search(byte[] data, int length, HashSet<string> found) {
+        int state = 0;
+        for (int i = 0; i < length; i++) {
+            byte b = data[i];
+            if (_foldCase && b >= 65 && b <= 90) b = (byte)(b + 32);
+            if (state == 0) {
+                state = _rootNext[b];
+            } else {
+                int nxt;
+                while (state != 0 && !_nodes[state].Next.TryGetValue(b, out nxt)) state = _nodes[state].Fail;
+                if (!_nodes[state].Next.TryGetValue(b, out nxt)) nxt = _rootNext[b];
+                state = nxt;
+            }
+            var outs = _nodes[state].Outputs;
+            if (outs != null) {
+                for (int j = 0; j < outs.Count; j++) found.Add(_labels[outs[j]]);
+            }
+        }
+    }
+
+    public void SearchString(string s, HashSet<string> found) {
+        if (string.IsNullOrEmpty(s)) return;
+        byte[] bytes = Encoding.UTF8.GetBytes(s);
+        Search(bytes, bytes.Length, found);
+    }
+}
+
 public static class PzmgClassFile {
     static int U16(byte[] b, int o) { return (b[o] << 8) | b[o + 1]; }
 
-    // Returns null when the bytes are not a well-formed class file. Otherwise three newline-wrapped lists:
-    // [0] every UTF-8 constant (names, descriptors, literals), [1] string literals only,
-    // [2] every field/method reference resolved to "owner.member" (e.g. "java/lang/ProcessBuilder.start").
-    public static string[] Parse(byte[] b) {
-        if (b == null || b.Length < 10 || b[0] != 0xCA || b[1] != 0xFE || b[2] != 0xBA || b[3] != 0xBE) return null;
+    static PzmgMatcher _t1TextMatcher;
+    static PzmgMatcher _t1UtfMatcher;
+    static PzmgMatcher _natT1Matcher;
+    static PzmgMatcher _natAllMatcher;
+    static PzmgMatcher _luaMatcher;
+    static HashSet<string> _t2RefsSet;
+    static HashSet<string> _t2NamesSet;
+    static string[] _t1Arr;
+    static string[] _t1UtfArr;
+    static string[] _luaArr;
+    static readonly object _initLock = new object();
+
+    public static void InitMatchers(string[] t1, string[] t1Utf, string[] t2Refs, string[] t2Names, string[] dangerApis, string[] luaT1) {
+        lock (_initLock) {
+            _t1Arr = t1;
+            _t1UtfArr = t1Utf;
+            _luaArr = luaT1;
+            _t1TextMatcher = new PzmgMatcher(t1, false, true);
+            _t1UtfMatcher = new PzmgMatcher(t1Utf, false, true);
+            _natT1Matcher = new PzmgMatcher(t1, true, true);
+            var combined = new List<string>(t1);
+            combined.AddRange(dangerApis);
+            _natAllMatcher = new PzmgMatcher(combined.ToArray(), true, true);
+            _luaMatcher = new PzmgMatcher(luaT1, false, true);
+            _t2RefsSet = new HashSet<string>(t2Refs, StringComparer.Ordinal);
+            _t2NamesSet = new HashSet<string>(t2Names, StringComparer.Ordinal);
+        }
+    }
+
+    static readonly Regex Archive = new Regex(@"\.(jar|zip)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex Native = new Regex(@"\.(dll|exe|so(\.\d+)*|dylib|sys|scr|com|msi|cpl|pif|lnk|reg|chm|scf|application|appref-ms|msix|appx|xll|ocx|drv|ax|efi|bat|cmd|ps1|psm1|psd1|vbs|vbe|jse|wsf|wsh|hta|sh)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex VersionedSo = new Regex(@"\.so\.\d+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex ZipSlip = new Regex(@"(^|[\\/])\.\.([\\/]|$)|^[\\/]|^[A-Za-z]:", RegexOptions.Compiled);
+    static readonly Regex Base64Cand = new Regex(@"^[A-Za-z0-9+/]{24,}={0,2}$", RegexOptions.Compiled);
+    static readonly Regex LuaEsc = new Regex(@"\\(?:x([0-9a-fA-F]{2})|([0-9]{1,3}))", RegexOptions.Compiled);
+    const int MaxArchiveDepth = 5;
+    const long MaxArchiveEntryBytes = 512L * 1024L * 1024L;
+
+    public static string Sha256(byte[] b) {
+        using (var h = SHA256.Create())
+            return BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant();
+    }
+
+    public static string Sha256File(string path) {
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
+        using (var h = SHA256.Create())
+            return BitConverter.ToString(h.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+    }
+
+    public static void ScanClass(byte[] b, string entry, List<string[]> hits) {
+        if (b == null || b.Length < 10 || b[0] != 0xCA || b[1] != 0xFE || b[2] != 0xBA || b[3] != 0xBE) {
+            hits.Add(new[] { "2", entry, "invalid-class", entry + " -> not a valid class file (corrupt, encrypted or disguised)", Sha256(b ?? new byte[0]) });
+            return;
+        }
+        HashSet<string> foundT1 = null;
+        HashSet<string> foundB64 = null;
+        HashSet<string> foundT2Refs = null;
+        HashSet<string> foundT2Names = null;
         try {
-            int n = U16(b, 8), pos = 10;
+            int n = U16(b, 8), pos = 10, size = b.Length;
             string[] utf = new string[n];
             byte[] tag = new byte[n];
             int[] x = new int[n], y = new int[n];
@@ -47,50 +207,87 @@ public static class PzmgClassFile {
                 byte t = b[pos++];
                 tag[i] = t;
                 switch (t) {
-                    case 1: int len = U16(b, pos); utf[i] = Encoding.UTF8.GetString(b, pos + 2, len); pos += 2 + len; break;
-                    case 7: case 8: case 16: case 19: case 20: x[i] = U16(b, pos); pos += 2; break;
-                    case 9: case 10: case 11: case 12: case 17: case 18: x[i] = U16(b, pos); y[i] = U16(b, pos + 2); pos += 4; break;
+                    case 1:
+                        int len = U16(b, pos);
+                        if (pos + 2 + len > size) throw new IndexOutOfRangeException();
+                        string s = Encoding.UTF8.GetString(b, pos + 2, len);
+                        utf[i] = s;
+                        if (_t2NamesSet.Contains(s)) {
+                            if (foundT2Names == null) foundT2Names = new HashSet<string>(StringComparer.Ordinal);
+                            foundT2Names.Add(s);
+                        }
+                        pos += 2 + len;
+                        break;
+                    case 7: case 8: case 16: case 19: case 20:
+                        x[i] = U16(b, pos); pos += 2; break;
+                    case 9: case 10: case 11: case 12: case 17: case 18:
+                        x[i] = U16(b, pos); y[i] = U16(b, pos + 2); pos += 4; break;
                     case 3: case 4: pos += 4; break;
                     case 5: case 6: pos += 8; i++; break;
                     case 15: pos += 3; break;
-                    default: return null;
+                    default: throw new InvalidDataException();
                 }
             }
-            StringBuilder all = new StringBuilder("\n"), lit = new StringBuilder("\n"), refs = new StringBuilder("\n");
+            if (pos > size) throw new IndexOutOfRangeException();
             for (int i = 1; i < n; i++) {
-                if (tag[i] == 1) all.Append(utf[i]).Append('\n');
-                else if (tag[i] == 8) lit.Append(utf[x[i]]).Append('\n');
-                else if (tag[i] == 9 || tag[i] == 10 || tag[i] == 11) {
+                byte t = tag[i];
+                if (t == 8) {
+                    string lit = utf[x[i]];
+                    if (string.IsNullOrEmpty(lit)) continue;
+                    string norm = lit.IndexOf("\\/", StringComparison.Ordinal) >= 0 ? lit.Replace("\\/", "/") : lit;
+                    if (norm.Length >= 6) {
+                        if (foundT1 == null) {
+                            var tmp = new HashSet<string>(StringComparer.Ordinal);
+                            _t1TextMatcher.SearchString(norm, tmp);
+                            if (tmp.Count > 0) foundT1 = tmp;
+                        } else {
+                            _t1TextMatcher.SearchString(norm, foundT1);
+                        }
+                    }
+                    if (lit.Length >= 24 && (lit.Length % 4 == 0) && Base64Cand.IsMatch(lit)) {
+                        try {
+                            byte[] dec = Convert.FromBase64String(lit);
+                            var tmpB = new HashSet<string>(StringComparer.Ordinal);
+                            _t1TextMatcher.Search(dec, dec.Length, tmpB);
+                            if (tmpB.Count > 0) {
+                                if (foundB64 == null) foundB64 = new HashSet<string>(StringComparer.Ordinal);
+                                foreach (string p in tmpB) foundB64.Add(p);
+                            }
+                        } catch (Exception) { }
+                    }
+                } else if (t == 1) {
+                    string s = utf[i];
+                    if (s != null && s.Length >= 8) {
+                        string ns = s.IndexOf("\\/", StringComparison.Ordinal) >= 0 ? s.Replace("\\/", "/") : s;
+                        if (foundT1 == null) {
+                            var tmp = new HashSet<string>(StringComparer.Ordinal);
+                            _t1UtfMatcher.SearchString(ns, tmp);
+                            if (tmp.Count > 0) foundT1 = tmp;
+                        } else {
+                            _t1UtfMatcher.SearchString(ns, foundT1);
+                        }
+                    }
+                } else if (t == 9 || t == 10 || t == 11) {
                     int cls = x[i], nat = y[i];
-                    if (tag[cls] != 7 || tag[nat] != 12) return null;
-                    refs.Append(utf[x[cls]]).Append('.').Append(utf[x[nat]]).Append('\n');
+                    if (tag[cls] != 7 || tag[nat] != 12) throw new InvalidDataException();
+                    string rf = utf[x[cls]] + "." + utf[x[nat]];
+                    if (_t2RefsSet.Contains(rf)) {
+                        if (foundT2Refs == null) foundT2Refs = new HashSet<string>(StringComparer.Ordinal);
+                        foundT2Refs.Add(rf);
+                    }
                 }
             }
-            return new string[] { all.ToString(), lit.ToString(), refs.ToString() };
-        } catch (Exception) { return null; }
-    }
-
-    public static string Sha256(byte[] b) {
-        using (var h = System.Security.Cryptography.SHA256.Create())
-            return BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").ToLowerInvariant();
-    }
-
-    // Hits are {tier, entry, pattern, text, classHash}. Tier 1: string literals; Tier 2: exact "owner.member" references and
-    // whole constant-pool names (which also catch reflective calls).
-    public static void ScanClass(byte[] b, string entry, string[] t1, string[] t2Refs, string[] t2Names, List<string[]> hits) {
-        string[] cp = Parse(b);
+        } catch (Exception) {
+            hits.Add(new[] { "2", entry, "invalid-class", entry + " -> not a valid class file (corrupt, encrypted or disguised)", Sha256(b) });
+            return;
+        }
+        if (foundT1 == null && foundB64 == null && foundT2Refs == null && foundT2Names == null) return;
         string hash = Sha256(b);
-        if (cp == null) { hits.Add(new[] { "2", entry, "invalid-class", entry + " -> not a valid class file (corrupt, encrypted or disguised)", hash }); return; }
-        foreach (string p in t1)
-            if (cp[1].IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0) hits.Add(new[] { "1", entry, p, entry + " -> contains '" + p + "'", hash });
-        foreach (string p in t2Refs)
-            if (cp[2].Contains("\n" + p + "\n")) hits.Add(new[] { "2", entry, p, entry + " -> calls '" + p + "'", hash });
-        foreach (string p in t2Names)
-            if (cp[0].Contains("\n" + p + "\n")) hits.Add(new[] { "2", entry, p, entry + " -> references '" + p + "'", hash });
+        if (foundT1 != null) foreach (string p in foundT1) hits.Add(new[] { "1", entry, p, entry + " -> contains '" + p + "'", hash });
+        if (foundB64 != null) foreach (string p in foundB64) hits.Add(new[] { "1", entry, p, entry + " -> contains Base64-encoded '" + p + "'", hash });
+        if (foundT2Refs != null) foreach (string p in foundT2Refs) hits.Add(new[] { "2", entry, p, entry + " -> calls '" + p + "'", hash });
+        if (foundT2Names != null) foreach (string p in foundT2Names) hits.Add(new[] { "2", entry, p, entry + " -> references '" + p + "'", hash });
     }
-
-    static readonly Regex Archive = new Regex(@"\.(jar|zip)$", RegexOptions.IgnoreCase);
-    static readonly Regex Native = new Regex(@"\.(dll|exe|so|dylib|sys|scr|com|msi|bat|cmd|ps1|vbs|vbe|jse|wsf|wsh|hta|sh)$", RegexOptions.IgnoreCase);
 
     public static bool IsClassMagic(byte[] b) {
         return b != null && b.Length >= 10 && b[0] == 0xCA && b[1] == 0xFE && b[2] == 0xBA && b[3] == 0xBE;
@@ -98,6 +295,10 @@ public static class PzmgClassFile {
 
     public static bool IsZipMagic(byte[] b) {
         return b != null && b.Length >= 4 && b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04;
+    }
+
+    public static bool IsLuaBytecode(byte[] b) {
+        return b != null && b.Length >= 4 && b[0] == 0x1B && b[1] == (byte)'L' && b[2] == (byte)'u' && b[3] == (byte)'a';
     }
 
     public static bool IsNativeMagic(byte[] b) {
@@ -112,43 +313,121 @@ public static class PzmgClassFile {
         return false;
     }
 
-    public static string[] ScanNativeBytes(byte[] b, string[] t1, string[] dangerApis) {
+    public static string[] ScanNativeBytes(byte[] b, bool checkDangerApis) {
         if (b == null || b.Length == 0) return new string[0];
-        string ascii = Encoding.GetEncoding("ISO-8859-1").GetString(b);
-        string utf16 = Encoding.Unicode.GetString(b);
-        var found = new List<string>();
-        if (t1 != null) {
-            foreach (string p in t1) {
-                if (ascii.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    utf16.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(p);
-            }
-        }
-        if (dangerApis != null) {
-            foreach (string a in dangerApis) {
-                if (ascii.IndexOf(a, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    utf16.IndexOf(a, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(a);
-            }
-        }
-        return found.ToArray();
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        (checkDangerApis ? _natAllMatcher : _natT1Matcher).Search(b, b.Length, found);
+        var arr = new string[found.Count];
+        found.CopyTo(arr);
+        Array.Sort(arr, StringComparer.OrdinalIgnoreCase);
+        return arr;
     }
 
-    public static void ScanLuaBytes(byte[] b, string entry, string[] luaT1, List<string[]> hits) {
+    public static string[] ScanNativeFile(string path, bool checkDangerApis) {
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        PzmgMatcher matcher = checkDangerApis ? _natAllMatcher : _natT1Matcher;
+        const int chunk = 4 << 20;
+        const int overlap = 512;
+        byte[] buf = new byte[chunk + overlap];
+        int carry = 0;
+        try {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20)) {
+                while (true) {
+                    int read = fs.Read(buf, carry, chunk);
+                    if (read <= 0) break;
+                    int total = carry + read;
+                    matcher.Search(buf, total, found);
+                    carry = total > overlap ? overlap : total;
+                    if (total > overlap) Buffer.BlockCopy(buf, total - overlap, buf, 0, overlap);
+                    else Buffer.BlockCopy(buf, 0, buf, 0, total);
+                }
+            }
+        } catch (Exception) { return new string[0]; }
+        var arr = new string[found.Count];
+        found.CopyTo(arr);
+        Array.Sort(arr, StringComparer.OrdinalIgnoreCase);
+        return arr;
+    }
+
+    static string DecodeLuaEscapes(string s) {
+        return LuaEsc.Replace(s, delegate(Match m) {
+            try {
+                int v = m.Groups[1].Success ? Convert.ToInt32(m.Groups[1].Value, 16) : int.Parse(m.Groups[2].Value);
+                if (v >= 0 && v <= 255) return ((char)v).ToString();
+            } catch (Exception) { }
+            return m.Value;
+        });
+    }
+
+    public static void ScanLuaBytes(byte[] b, string entry, List<string[]> hits) {
         if (b == null) return;
-        string hash = Sha256(b);
-        if (entry.EndsWith(".lbc", StringComparison.OrdinalIgnoreCase) ||
-            (b.Length >= 4 && b[0] == 0x1B && b[1] == (byte)'L' && b[2] == (byte)'u' && b[3] == (byte)'a')) {
-            hits.Add(new[] { "2", entry, "lua-bytecode", entry + " -> precompiled Lua bytecode hides script source", hash });
-        }
-        string txt = Encoding.GetEncoding("ISO-8859-1").GetString(b);
-        foreach (string p in luaT1) {
-            if (txt.IndexOf(p, StringComparison.OrdinalIgnoreCase) >= 0) {
-                hits.Add(new[] { "1", entry, p, entry + " -> Lua script contains '" + p + "'", hash });
+        bool isLbc = entry.EndsWith(".lbc", StringComparison.OrdinalIgnoreCase) || IsLuaBytecode(b);
+        var matched = new HashSet<string>(StringComparer.Ordinal);
+        _luaMatcher.Search(b, b.Length, matched);
+        HashSet<string> escMatched = null;
+        bool hasBackslash = false;
+        for (int i = 0; i < b.Length; i++) { if (b[i] == 92) { hasBackslash = true; break; } }
+        if (hasBackslash) {
+            string txt = Encoding.GetEncoding("ISO-8859-1").GetString(b);
+            string dec = DecodeLuaEscapes(txt);
+            if (dec != txt) {
+                byte[] decBytes = Encoding.GetEncoding("ISO-8859-1").GetBytes(dec);
+                var tmp = new HashSet<string>(StringComparer.Ordinal);
+                _luaMatcher.Search(decBytes, decBytes.Length, tmp);
+                foreach (string p in tmp) {
+                    if (!matched.Contains(p)) {
+                        if (escMatched == null) escMatched = new HashSet<string>(StringComparer.Ordinal);
+                        escMatched.Add(p);
+                    }
+                }
             }
         }
+        if (!isLbc && matched.Count == 0 && escMatched == null) return;
+        string hash = Sha256(b);
+        if (isLbc) hits.Add(new[] { "2", entry, "lua-bytecode", entry + " -> precompiled Lua bytecode hides script source", hash });
+        foreach (string p in matched) hits.Add(new[] { "1", entry, p, entry + " -> Lua script contains '" + p + "'", hash });
+        if (escMatched != null) foreach (string p in escMatched) hits.Add(new[] { "1", entry, p, entry + " -> Lua script contains obfuscated '" + p + "'", hash });
     }
 
-    // One recursive walk collecting files with any of the given extensions. Unreadable folders are skipped and
-    // junctions / symlinks are not followed.
+    // Parallel batch scan of all Lua scripts in C# (eliminates thousands of PowerShell<->.NET boundary calls)
+    public static List<object[]> ScanLuaFilesParallel(string[] paths) {
+        var flagged = new ConcurrentBag<object[]>();
+        Parallel.ForEach(paths, delegate(string p) {
+            try {
+                byte[] b = File.ReadAllBytes(p);
+                var hits = new List<string[]>();
+                string entry = Path.GetFileName(Path.GetDirectoryName(p)) + "/" + Path.GetFileName(p);
+                ScanLuaBytes(b, entry, hits);
+                if (hits.Count > 0) {
+                    flagged.Add(new object[] { p, Sha256(b), hits });
+                }
+            } catch (Exception) { }
+        });
+        return new List<object[]>(flagged);
+    }
+
+    // Parallel batch hashing for Workshop deduplication/scoping
+    public static Dictionary<string, string> HashFilesParallel(string[] paths) {
+        var map = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Parallel.ForEach(paths, delegate(string p) {
+            try { map[p] = Sha256File(p); } catch (Exception) { }
+        });
+        return new Dictionary<string, string>(map, StringComparer.OrdinalIgnoreCase);
+    }
+
+    // Parallel batch content scan of native binaries/scripts
+    public static Dictionary<string, string[]> ScanNativeFilesParallel(string[] paths, bool[] checkDangerFlags) {
+        var map = new ConcurrentDictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        Parallel.For(0, paths.Length, delegate(int i) {
+            map[paths[i]] = ScanNativeFile(paths[i], checkDangerFlags[i]);
+        });
+        return new Dictionary<string, string[]>(map, StringComparer.OrdinalIgnoreCase);
+    }
+
+    public static bool IsVersionedSo(string name) {
+        return name.IndexOf(".so.", StringComparison.OrdinalIgnoreCase) >= 0 && VersionedSo.IsMatch(name);
+    }
+
     public static string[] FindFiles(string root, string[] exts) {
         var found = new List<string>();
         var dirs = new Stack<string>();
@@ -156,9 +435,13 @@ public static class PzmgClassFile {
         while (dirs.Count > 0) {
             string d = dirs.Pop();
             try {
-                foreach (string f in Directory.GetFiles(d))
-                    foreach (string e in exts)
-                        if (f.EndsWith(e, StringComparison.OrdinalIgnoreCase)) { found.Add(f); break; }
+                foreach (string f in Directory.GetFiles(d)) {
+                    bool matched = false;
+                    for (int i = 0; i < exts.Length; i++) {
+                        if (f.EndsWith(exts[i], StringComparison.OrdinalIgnoreCase)) { found.Add(f); matched = true; break; }
+                    }
+                    if (!matched && IsVersionedSo(f)) found.Add(f);
+                }
                 foreach (string sub in Directory.GetDirectories(d))
                     if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) == 0) dirs.Push(sub);
             } catch (Exception) { }
@@ -167,17 +450,25 @@ public static class PzmgClassFile {
     }
 
     static byte[] ReadAll(ZipArchiveEntry e) {
-        using (var s = e.Open()) using (var ms = new MemoryStream()) { s.CopyTo(ms); return ms.ToArray(); }
+        using (var s = e.Open()) using (var ms = new MemoryStream((int)Math.Min(e.Length, 1048576))) { s.CopyTo(ms); return ms.ToArray(); }
     }
 
-    // Scans every entry of a zip/jar, recursing into nested archives and flagging embedded native binaries.
-    // classHashes (optional) collects the SHA-256 of each top-level class entry.
-    public static void ScanArchive(Stream stream, string prefix, string[] t1, string[] t2Refs, string[] t2Names,
-                                   List<string[]> hits, List<string> classHashes) {
+    public static void ScanArchive(Stream stream, string prefix, List<string[]> hits, List<string> classHashes, int depth) {
+        if (depth > MaxArchiveDepth) {
+            hits.Add(new[] { "2", string.IsNullOrEmpty(prefix) ? "archive" : prefix, "nested-archive-depth", (string.IsNullOrEmpty(prefix) ? "archive" : prefix) + " -> archive nesting exceeds max depth (" + MaxArchiveDepth + ")", "" });
+            return;
+        }
         using (var z = new ZipArchive(stream, ZipArchiveMode.Read)) {
             foreach (ZipArchiveEntry e in z.Entries) {
                 if (string.IsNullOrEmpty(e.Name) && e.FullName.EndsWith("/")) continue;
                 string name = prefix + e.FullName;
+                if (ZipSlip.IsMatch(e.FullName)) {
+                    hits.Add(new[] { "1", name, "zip-slip", name + " -> path traversal entry inside archive (ZIP Slip)", "" });
+                }
+                if (e.Length > MaxArchiveEntryBytes) {
+                    hits.Add(new[] { "2", name, "zip-bomb", name + " -> oversized archive entry (" + (e.Length / (1024 * 1024)) + " MB)", "" });
+                    continue;
+                }
                 byte[] b = ReadAll(e);
                 bool isClsExt = e.FullName.EndsWith(".class", StringComparison.OrdinalIgnoreCase);
                 if (isClsExt || IsClassMagic(b)) {
@@ -185,24 +476,50 @@ public static class PzmgClassFile {
                         hits.Add(new[] { "2", name, "disguised-class", name + " -> disguised Java class file (CAFEBABE header)", Sha256(b) });
                     }
                     if (classHashes != null && isClsExt) classHashes.Add(Sha256(b));
-                    ScanClass(b, name, t1, t2Refs, t2Names, hits);
+                    ScanClass(b, name, hits);
                 } else if (Archive.IsMatch(e.FullName) || IsZipMagic(b)) {
-                    try { ScanArchive(new MemoryStream(b), name + "!/", t1, t2Refs, t2Names, hits, null); }
+                    try { ScanArchive(new MemoryStream(b), name + "!/", hits, null, depth + 1); }
                     catch (Exception) {
                         if (Archive.IsMatch(e.FullName))
                             hits.Add(new[] { "2", name, "nested-archive", name + " -> nested archive could not be opened", "" });
                     }
                 } else if (Native.IsMatch(e.FullName) || IsNativeMagic(b)) {
                     string nh = Sha256(b);
-                    foreach (string p in ScanNativeBytes(b, t1, null)) {
+                    foreach (string p in ScanNativeBytes(b, true)) {
                         hits.Add(new[] { "1", name, p, name + " -> embedded native/script contains '" + p + "'", nh });
                     }
                     hits.Add(new[] { "2", name, "native", name + " -> embedded native binary / script", nh });
+                } else if (e.FullName.EndsWith(".lua", StringComparison.OrdinalIgnoreCase) || e.FullName.EndsWith(".lbc", StringComparison.OrdinalIgnoreCase) || IsLuaBytecode(b)) {
+                    ScanLuaBytes(b, name, hits);
                 }
             }
         }
     }
+
+    public static void ScanArchive(Stream stream, string prefix, List<string[]> hits, List<string> classHashes) {
+        ScanArchive(stream, prefix, hits, classHashes, 0);
+    }
+
+    // Parallel JAR scanning (returns per-JAR [hits, classHashes, errorMsg])
+    public static Dictionary<string, object[]> ScanJarsParallel(string[] paths, bool[] needClassHashes) {
+        var map = new ConcurrentDictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);
+        Parallel.For(0, paths.Length, delegate(int i) {
+            string p = paths[i];
+            var hits = new List<string[]>();
+            List<string> ch = needClassHashes[i] ? new List<string>() : null;
+            try {
+                using (var fs = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20)) {
+                    ScanArchive(fs, "", hits, ch, 0);
+                }
+                map[p] = new object[] { hits, ch, null };
+            } catch (Exception ex) {
+                map[p] = new object[] { null, null, ex.Message };
+            }
+        });
+        return new Dictionary<string, object[]>(map, StringComparer.OrdinalIgnoreCase);
+    }
 }
+
 '@ -ReferencedAssemblies ([System.IO.Compression.ZipArchive].Assembly.Location)
 
 # 2. Visual Progress Bar Helper
@@ -216,12 +533,10 @@ function Show-ModProgressBar($current, $total, $title) {
     
     $cleanTitle = if ($title.Length -gt 32) { $title.Substring(0, 29) + "..." } else { $title.PadRight(32) }
     Write-Host -NoNewline ("`r  [$bar] $pct% ($current/$total) $cleanTitle")
-    Write-Progress -Activity "Project Zomboid Mod Guard" -Status "$cleanTitle ($current of $total)" -PercentComplete $pct
 }
 
 function Clear-ModProgressBar() {
     Write-Host -NoNewline ("`r" + (" " * 80) + "`r")
-    Write-Progress -Activity "Project Zomboid Mod Guard" -Completed
 }
 
 # 3. Multi-Target Path Discovery (Workshop, Main Game Root, GOG, and Local User Mods)
@@ -439,94 +754,126 @@ function Test-IsKnownDevScript($scope, $fileName) {
 
 # Tier 1: matched against string literals in the class
 $tier1Patterns = @(
-    "discord.com/api/webhooks", "discordapp.com/api/webhooks",
-    "api.telegram.org", "pastebin.com/raw", "iplogger", "grabify",
-    "cmd.exe", "powershell.exe", "wscript.exe", "cscript.exe",
-    "certutil", "bitsadmin", "curl.exe",
-    "\AppData\Roaming\discord", "\AppData\Local\Google\Chrome", "\AppData\Roaming\Mozilla",
-    "Start Menu\Programs\Startup",
-    # Linux-specific persistence & reverse shell signatures
-    "/bin/bash -i", "/bin/sh -i", "nc -e", "/dev/tcp/",
-    ".config/discord", ".mozilla/firefox", ".config/google-chrome",
-    # Forward-slash & cross-platform credential / token / wallet stealer targets
+    "discord.com/api/webhooks", "discordapp.com/api/webhooks", "api.telegram.org", "pastebin.com/raw",
+    "iplogger", "grabify", "cmd.exe", "powershell.exe",
+    "wscript.exe", "cscript.exe", "certutil", "bitsadmin",
+    "curl.exe", "\AppData\Roaming\discord", "\AppData\Local\Google\Chrome", "\AppData\Roaming\Mozilla",
+    "Start Menu\Programs\Startup", "/bin/bash -i", "/bin/sh -i", "nc -e",
+    "/dev/tcp/", ".config/discord", ".mozilla/firefox", ".config/google-chrome",
     "AppData/Roaming/discord", "AppData/Local/Google/Chrome", "AppData/Roaming/Mozilla",
-    "discord/Local Storage/leveldb", "discordcanary", "discordptb",
-    "Google/Chrome/User Data", "Microsoft/Edge/User Data", "BraveSoftware/Brave-Browser",
-    "Opera Software/Opera Stable", "Local Extension Settings",
-    "Login Data", "Local State", "encrypted_key", "cookies.sqlite",
-    "config/loginusers.vdf", "wallet.dat", ".ssh/id_rsa", ".ssh/id_ed25519",
-    # Additional Windows LOLBins & persistence keys
-    "pwsh.exe", "mshta.exe", "regsvr32.exe", "rundll32.exe", "schtasks.exe",
-    "vssadmin.exe", "wmic.exe", "CurrentVersion\Run", "CurrentVersion/Run",
-    "Start Menu/Programs/Startup",
-    # Webhook & data exfiltration relays
-    "canary.discord.com/api/webhooks", "ptb.discord.com/api/webhooks",
-    "webhook.site", "pipedream.net", "requestbin", "transfer.sh/", "catbox.moe", "gofile.io", "0x0.st"
+    "AppData\Roaming\discord", "AppData\Local\Google\Chrome", "AppData\Roaming\Mozilla", "discord/Local Storage/leveldb",
+    "discordcanary", "discordptb", "Google/Chrome/User Data", "Microsoft/Edge/User Data",
+    "BraveSoftware/Brave-Browser", "Opera Software/Opera Stable", "Local Extension Settings", "Chrome/User Data",
+    "Edge/User Data", "Brave-Browser/User Data", "Vivaldi/User Data", "Firefox/Profiles",
+    "Thunderbird/Profiles", "Network/Cookies", "Network\Cookies", "Login Data",
+    "Local State", "encrypted_key", "cookies.sqlite", "key4.db",
+    "logins.json", "cert9.db", "formhistory.sqlite", "config/loginusers.vdf",
+    "config/config.vdf", "steam/ssfn", "Steam\ssfn", "wallet.dat",
+    "Electrum/wallets", "Exodus/exodus.wallet", "Atomic/Local Storage", "nkbihfbeogaeaoehlefnkodbefgpgknn",
+    "bfnaelmomeimhlpmgjnjophhpkkoljpa", "Telegram Desktop/tdata", "Telegram Desktop\tdata", ".kdbx",
+    ".ssh/id_rsa", ".ssh/id_ed25519", ".aws/credentials", ".kube/config",
+    ".docker/config.json", ".npmrc", ".pypirc", ".git-credentials",
+    "Microsoft/Credentials", "Microsoft\Credentials", "lsass.exe", "ntds.dit",
+    "pwsh.exe", "mshta.exe", "regsvr32.exe", "rundll32.exe",
+    "schtasks.exe", "vssadmin.exe", "wmic.exe", "certutil.exe",
+    "bitsadmin.exe", "installutil.exe", "msbuild.exe", "forfiles.exe",
+    "cmstp.exe", "msiexec.exe", "hh.exe", "odbcconf.exe",
+    "powershell -enc", "powershell -e ", "powershell -w hidden", "-windowstyle hidden",
+    "frombase64string", "downloadstring", "downloadfile", "invoke-webrequest",
+    "invoke-expression", "curl -fssl", "wget -q", "python -c",
+    "python3 -c", "node -e", "CurrentVersion\Run", "CurrentVersion/Run",
+    "CurrentVersion\RunOnce", "CurrentVersion/RunOnce", "Policies\Explorer\Run", "Policies/Explorer/Run",
+    "Start Menu/Programs/Startup", "Add-MpPreference", "Set-MpPreference", "DisableRealtimeMonitoring",
+    "ExclusionPath", "vssadmin delete", "wbadmin delete", "bcdedit /set",
+    "recoveryenabled no", "wevtutil cl", "crontab -", "LaunchAgents",
+    "LaunchDaemons", "systemd/user", "LD_PRELOAD", "canary.discord.com/api/webhooks",
+    "ptb.discord.com/api/webhooks", "webhook.site", "pipedream.net", "requestbin",
+    "transfer.sh/", "catbox.moe", "gofile.io", "0x0.st",
+    "paste.ee/r/", "hastebin.com/raw", "rentry.co/raw", "dpaste.com",
+    "ghostbin", "anonfiles", "pixeldrain.com/api", "file.io/",
+    "temp.sh/", "litterbox.catbox.moe", "ngrok.io", "ngrok-free.app",
+    "trycloudflare.com", "localtunnel.me", "serveo.net", "oastify.com",
+    "burpcollaborator.net", "interact.sh", "beeceptor.com"
 )
 
-# Tier 2: exact field/method references ("owner.member") resolved from the constant pool...
-$tier2Refs = @(
-    "java/net/URLClassLoader.<init>",
-    "java/lang/ProcessBuilder.start", "java/lang/Runtime.exec",
-    "javax/crypto/Cipher.init",
-    "java/net/Socket.<init>", "java/net/ServerSocket.<init>",
-    "java/net/URL.openConnection", "java/net/URL.openStream",
-    "java/net/http/HttpClient.send", "java/net/http/HttpClient.sendAsync",
-    # Native library loading & FFI (JNI, JNA, LWJGL, Panama)
-    "java/lang/System.load", "java/lang/System.loadLibrary",
-    "java/lang/Runtime.load", "java/lang/Runtime.loadLibrary",
-    "com/sun/jna/Native.load", "com/sun/jna/Native.loadLibrary",
-    "com/sun/jna/Function.getFunction",
-    "org/lwjgl/system/Library.loadNative",
-    "java/lang/foreign/Linker.nativeLinker",
-    # Desktop shell, ScriptEngine & JNDI injection
-    "java/awt/Desktop.open", "java/awt/Desktop.browse", "java/awt/Desktop.edit",
-    "javax/script/ScriptEngine.eval", "javax/script/ScriptEngineManager.getEngineByName",
-    "javax/naming/InitialContext.lookup",
-    # NIO sockets, UDP & bundled engine HTTP/webhook clients (OkHttp3, Javacord)
-    "java/nio/channels/SocketChannel.open", "java/nio/channels/AsynchronousSocketChannel.open",
-    "java/nio/channels/DatagramChannel.open", "java/net/DatagramSocket.<init>",
-    "okhttp3/OkHttpClient.newCall",
-    "org/javacord/api/DiscordApiBuilder.<init>", "org/javacord/api/WebhookBuilder.<init>",
-    # JVM agent self-attach & runtime bytecode redefinition
-    "com/sun/tools/attach/VirtualMachine.attach",
-    "java/lang/instrument/Instrumentation.redefineClasses",
-    "java/lang/instrument/Instrumentation.retransformClasses"
+$tier1UtfPatterns = @(
+    "discord.com/api/webhooks", "discordapp.com/api/webhooks", "api.telegram.org", "pastebin.com/raw",
+    "iplogger", "grabify", "canary.discord.com/api/webhooks", "ptb.discord.com/api/webhooks",
+    "webhook.site", "pipedream.net", "requestbin", "transfer.sh/",
+    "catbox.moe", "gofile.io", "0x0.st", "paste.ee/r/",
+    "hastebin.com/raw", "rentry.co/raw", "dpaste.com", "ghostbin",
+    "anonfiles", "pixeldrain.com/api", "litterbox.catbox.moe", "ngrok.io",
+    "ngrok-free.app", "trycloudflare.com", "localtunnel.me", "serveo.net",
+    "oastify.com", "burpcollaborator.net", "interact.sh", "beeceptor.com"
 )
-# ...plus whole constant-pool names, which also catch these being called through reflection
+
+$tier2Refs = @(
+    "com/sun/jna/Function.getFunction", "com/sun/jna/Native.load", "com/sun/jna/Native.loadLibrary", "com/sun/jna/NativeLibrary.getInstance",
+    "com/sun/tools/attach/VirtualMachine.attach", "java/awt/Desktop.browse", "java/awt/Desktop.edit", "java/awt/Desktop.open",
+    "java/awt/Robot.createScreenCapture", "java/awt/Toolkit.getSystemClipboard", "java/lang/ProcessBuilder.start", "java/lang/Runtime.exec",
+    "java/lang/Runtime.load", "java/lang/Runtime.loadLibrary", "java/lang/System.load", "java/lang/System.loadLibrary",
+    "java/lang/foreign/Linker.nativeLinker", "java/lang/foreign/SymbolLookup.libraryLookup", "java/lang/instrument/Instrumentation.redefineClasses", "java/lang/instrument/Instrumentation.retransformClasses",
+    "java/lang/invoke/MethodHandles`$Lookup.defineClass", "java/lang/invoke/MethodHandles`$Lookup.defineHiddenClassWithClassData", "java/net/DatagramSocket.<init>", "java/net/HttpURLConnection.getInputStream",
+    "java/net/HttpURLConnection.getOutputStream", "java/net/HttpURLConnection.getResponseCode", "java/net/ServerSocket.<init>", "java/net/Socket.<init>",
+    "java/net/URL.getContent", "java/net/URL.openConnection", "java/net/URL.openStream", "java/net/URLClassLoader.<init>",
+    "java/net/URLClassLoader.newInstance", "java/net/URLConnection.getInputStream", "java/net/URLConnection.getOutputStream", "java/net/http/HttpClient.send",
+    "java/net/http/HttpClient.sendAsync", "java/nio/channels/AsynchronousSocketChannel.open", "java/nio/channels/DatagramChannel.open", "java/nio/channels/SocketChannel.open",
+    "java/rmi/Naming.lookup", "java/rmi/registry/LocateRegistry.getRegistry", "javax/crypto/Cipher.init", "javax/naming/InitialContext.lookup",
+    "javax/net/SocketFactory.createSocket", "javax/net/ssl/HttpsURLConnection.getInputStream", "javax/net/ssl/HttpsURLConnection.getOutputStream", "javax/net/ssl/SSLSocketFactory.createSocket",
+    "javax/script/ScriptEngine.eval", "javax/script/ScriptEngineManager.getEngineByName", "javax/tools/ToolProvider.getSystemJavaCompiler", "okhttp3/OkHttpClient.newCall",
+    "org/javacord/api/DiscordApiBuilder.<init>", "org/javacord/api/WebhookBuilder.<init>", "org/lwjgl/system/Library.loadNative"
+)
+
 $tier2Names = @(
-    "defineClass", "defineHiddenClass", "java.lang.ProcessBuilder", "java.lang.Runtime",
-    "sun/misc/Unsafe", "jdk/internal/misc/Unsafe"
+    "com/sun/jna/platform/win32/Advapi32Util", "defineClass", "defineHiddenClass", "defineHiddenClassWithClassData",
+    "java.awt.Robot", "java.lang.ProcessBuilder", "java.lang.Runtime", "jdk/internal/misc/Unsafe",
+    "sun/misc/Unsafe"
 )
 
 $nativeDangerApis = @(
-    "URLDownloadToFile", "WinHttpOpen", "WinHttpConnect", "WinHttpSendRequest",
-    "InternetOpenUrl", "HttpSendRequest", "CryptUnprotectData",
-    "VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread",
-    "ShellExecuteA", "ShellExecuteW", "ShellExecuteEx", "WinExec"
+    "URLDownloadToFile", "URLDownloadToCacheFile", "WinHttpOpen", "WinHttpConnect",
+    "WinHttpSendRequest", "InternetOpenUrl", "HttpSendRequest", "CryptUnprotectData",
+    "NCryptDecrypt", "LsaRetrievePrivateData", "VirtualAllocEx", "WriteProcessMemory",
+    "CreateRemoteThread", "NtAllocateVirtualMemory", "NtWriteVirtualMemory", "NtCreateThreadEx",
+    "QueueUserAPC", "MiniDumpWriteDump", "CreateServiceA", "CreateServiceW",
+    "RegSetValueEx", "ShellExecuteA", "ShellExecuteW", "ShellExecuteEx",
+    "WinExec"
 )
 
 $luaTier1Patterns = @(
-    "discord.com/api/webhooks", "discordapp.com/api/webhooks",
-    "canary.discord.com/api/webhooks", "ptb.discord.com/api/webhooks",
+    "discord.com/api/webhooks", "discordapp.com/api/webhooks", "canary.discord.com/api/webhooks", "ptb.discord.com/api/webhooks",
     "api.telegram.org", "pastebin.com/raw", "iplogger", "grabify",
-    "webhook.site", "pipedream.net", "requestbin", "transfer.sh/", "catbox.moe", "gofile.io", "0x0.st",
-    "os.execute", "io.popen", "package.loadlib"
+    "webhook.site", "pipedream.net", "requestbin", "transfer.sh/",
+    "catbox.moe", "gofile.io", "0x0.st", "paste.ee/r/",
+    "hastebin.com/raw", "rentry.co/raw", "dpaste.com", "ghostbin",
+    "anonfiles", "pixeldrain.com/api", "file.io/", "temp.sh/",
+    "litterbox.catbox.moe", "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+    "localtunnel.me", "serveo.net", "oastify.com", "burpcollaborator.net",
+    "interact.sh", "beeceptor.com", "powershell.exe", "cmd.exe",
+    "pwsh.exe", "certutil", "bitsadmin", "curl.exe",
+    "mshta.exe", "regsvr32.exe", "rundll32.exe", "schtasks.exe",
+    "AppData/Roaming/discord", "AppData\Roaming\discord", "Login Data", "wallet.dat",
+    ".ssh/id_rsa", "os.execute", "io.popen", "package.loadlib",
+    "loadstring(", "string.dump", "debug.getregistry", "debug.sethook",
+    "ffi.cdef", "ffi.load", "socket.http", "ssl.https",
+    "frombase64string", "invoke-expression", "downloadstring", "Add-MpPreference"
 )
 
-# "Scope|EntryPathPattern|PatternPattern". A rule whose last field is "*" never hides a Tier 1 hit.
+[PzmgClassFile]::InitMatchers($tier1Patterns, $tier1UtfPatterns, $tier2Refs, $tier2Names, $nativeDangerApis, $luaTier1Patterns)
+
 $scopedWhitelist = @(
-    # Base game: bundled Javacord library contains the Discord webhook API URL
     "engine|org/javacord/*|discord.com/api/webhooks",
     "engine|windows/*/org/lwjgl/tinyfd/lwjgl_tinyfd.dll|*.exe",
-
-    # ZombieBuddy: Java mod loader. Bundled ByteBuddy / ClassGraph / BouncyCastle library code
+    "engine|windows/*/org/lwjgl/lwjgl.dll|CryptUnprotectData",
+    "engine|oshi/software/os/mac/MacOperatingSystem.class|LaunchAgents",
+    "engine|oshi/software/os/mac/MacOperatingSystem.class|LaunchDaemons",
     "$wsZombieBuddy|net/bytebuddy/*|*",
     "$wsZombieBuddy|io/github/classgraph/*|*",
     "$wsZombieBuddy|nonapi/io/github/classgraph/*|*",
     "$wsZombieBuddy|zb/org/bouncycastle/*|*",
     "$wsZombieBuddy|win32-x86*/attach_hotspot_windows.dll|native",
-    # ZombieBuddy itself: mod-approval window (subprocess), mod-author lookups (Steam API, GitHub)
+    "$wsZombieBuddy|win32-x86*/attach_hotspot_windows.dll|VirtualAllocEx",
+    "$wsZombieBuddy|win32-x86*/attach_hotspot_windows.dll|WriteProcessMemory",
     "$wsZombieBuddy|me/zed_0xff/zombie_buddy/frontend/SwingModApprovalFrontend.class|java/lang/ProcessBuilder.start",
     "$wsZombieBuddy|me/zed_0xff/zombie_buddy/*|java/net/http/HttpClient.send*",
     "$wsZombieBuddy|me/zed_0xff/zombie_buddy/PatchTransformer.class|defineClass",
@@ -534,12 +881,12 @@ $scopedWhitelist = @(
     "$wsZombieBuddy|me/zed_0xff/zombie_buddy/PatchEngine.class|java/lang/instrument/Instrumentation.retransformClasses",
     "$wsZombieBuddy|me/zed_0xff/zombie_buddy/WatchesAPI.class|java/lang/instrument/Instrumentation.retransformClasses",
     "$wsZombieBuddy|me/zed_0xff/zombie_buddy/frontend/SwingApprovalMain.class|java/awt/Desktop.browse",
-
-    # Viewpoint: GPU utilization (typeperf/PDH/DXGI), GC probe, vendor upscaler/Steam Audio downloads & loaders, addon framework
     "$wsViewpoint|viewpoint/platform/GpuBusy.class|java/lang/ProcessBuilder.start",
     "$wsViewpoint|viewpoint/platform/Collector.class|java/lang/ProcessBuilder.start",
     "$wsViewpoint|viewpoint/upscale/NativeDownload.class|java/net/URL.openConnection",
     "$wsViewpoint|viewpoint/platform/Download*.class|java/net/URL.openConnection",
+    "$wsViewpoint|viewpoint/platform/Download*.class|java/net/HttpURLConnection.getInputStream",
+    "$wsViewpoint|viewpoint/platform/Download*.class|java/net/HttpURLConnection.getResponseCode",
     "$wsViewpoint|viewpoint/platform/HotReload.class|java/lang/instrument/Instrumentation.redefineClasses",
     "$wsViewpoint|viewpoint/upscale/Natives.class|org/lwjgl/system/Library.loadNative",
     "$wsViewpoint|org/lwjgl/vulkan/VK.class|org/lwjgl/system/Library.loadNative",
@@ -549,31 +896,29 @@ $scopedWhitelist = @(
     "$wsViewpoint|viewpoint/sound/SteamAudio.class|org/lwjgl/system/Library.loadNative",
     "$wsViewpoint|viewpoint/addons/*|defineClass",
     "$wsViewpoint|viewpoint/addons/*|defineHiddenClass",
+    "$wsViewpoint|viewpoint/addons/*|defineHiddenClassWithClassData",
+    "$wsViewpoint|viewpoint/addons/*|java/lang/invoke/MethodHandles`$Lookup.defineClass",
     "$wsViewpoint|viewpoint/addons/patch/Installer.class|java/lang/instrument/Instrumentation.retransformClasses",
-
-    # Viewpoint - 3D Working TVs & Radios: video decoding engine launcher, yt-dlp playlist resolver, oEmbed title queries, local video folder picker & track prober
     "$wsViewpointTV|*com/viewpoint/tv/TVEngineLauncher.class|java/lang/ProcessBuilder.start",
     "$wsViewpointTV|*com/viewpoint/tv/TVManager.class|java/lang/ProcessBuilder.start",
     "$wsViewpointTV|*com/viewpoint/tv/TVManager.class|java/net/URL.openConnection",
+    "$wsViewpointTV|*com/viewpoint/tv/TVManager.class|java/net/HttpURLConnection.getInputStream",
+    "$wsViewpointTV|*com/viewpoint/tv/TVManager.class|java/net/HttpURLConnection.getResponseCode",
     "$wsViewpointTV|*com/viewpoint/tv/TVLocalVideos.class|powershell.exe",
     "$wsViewpointTV|*com/viewpoint/tv/TVLocalVideos.class|java/lang/ProcessBuilder.start",
+    "$wsViewpointTV|*com/viewpoint/tv/TVLocalVideos.class|LD_PRELOAD",
     "$wsViewpointTV|*tv_engine.bin|native",
     "$wsViewpointTV|*yt-dlp.bin|native",
     "$wsViewpointTV|*ffmpeg.bin|native",
-
-    # Discord Rich Presence: local IPC socket to the Discord desktop app
+    "$wsViewpointTV|*ffmpeg.bin|.ssh/id_ed25519",
+    "$wsViewpointTV|*ffmpeg.bin|.ssh/id_rsa",
     "$wsRichPres|*LinuxIPC*|java/net/Socket.<init>",
     "$wsRichPres|*IPCClient*|java/net/Socket.<init>",
-
-    # PZ3D: compatibility check, self-updater, bundled ByteBuddy
     "$wsPZ3D|*CompatibilityCheck*|java/net/URLClassLoader.<init>",
     "$wsPZ3D|*SelfUpdater*|java/lang/ProcessBuilder.start",
     "$wsPZ3D|*AgentBuilder*|java/net/URLClassLoader.<init>",
     "$wsPZ3D|*ClassFileLocator*|java/net/URLClassLoader.<init>",
     "$wsPZ3D|*net/bytebuddy/*|*",
-
-    # PZ_Optimization: restart / uninstall helpers run hidden PowerShell, sound probe, updater (its GitHub
-    # releases), override loader (reads its own jar resources), copies of stock classes that already exec
     "$wsPzOpt|*pzopt/Restart.class|powershell.exe",
     "$wsPzOpt|*pzopt/Uninstall.class|powershell.exe",
     "$wsPzOpt|*pzopt/Restart.class|java/lang/ProcessBuilder.start",
@@ -588,24 +933,14 @@ $scopedWhitelist = @(
     "$wsPzOpt|*pzopt/BenchSystem.class|java/lang/ProcessBuilder.start",
     "$wsPzOpt|*Uninstall-PZ-Optimization.cmd|native",
     "$wsPzOpt|*install.ps1|native",
-
-    # DeadWorks Vehicle Framework & GridRV: Coop host server launcher restarts GameServer with -javaagent for ZombieBuddy
     "$wsDeadWorks|*deadworks/vehicles/Launcher.class|java/lang/ProcessBuilder.start",
     "$wsGridRV|*gridrv/HostLauncher.class|java/lang/ProcessBuilder.start",
-
-    # Project Viewpoint - Isometric No More: 3D world interaction null-safety retransformation
     "$wsIsometricNoMore|inm/NativeMenuSafety.class|java/lang/instrument/Instrumentation.retransformClasses",
-
-    # Viewpoint Isometric Plus & 3D: local jar: URL SHA-256 compatibility check against Viewpoint.jar (no network I/O)
     "$wsVPIsometric|vpiso/Main.class|java/net/URL.openConnection",
     "$wsVPIsometric|vpiso/Main.class|java/net/URL.openStream",
-
-    # LivingNPC: Co-op host server bootstrap (-agentlib:zbNative) and friendly companion LOS fear filter
     "$wsLivingNPC|*lnpc/childvisual/HostLaunch.class|java/lang/ProcessBuilder.start",
     "$wsLivingNPC|*lnpc/childvisual/HostLaunch.class|java/lang/instrument/Instrumentation.retransformClasses",
     "$wsLivingNPC|*lnpc/childvisual/CompanionFearPatch.class|java/lang/instrument/Instrumentation.retransformClasses",
-
-    # Last Ones Standing - The 1993 Survivors: offline Windows TTS (SpeechSynthesizer), push-to-talk key polling (user32), bundled Vosk DLLs
     "$wsLastOnesStanding|*lastonesstanding/zb/Speak.class|powershell.exe",
     "$wsLastOnesStanding|*lastonesstanding/zb/Speak.class|java/lang/ProcessBuilder.start",
     "$wsLastOnesStanding|*lastonesstanding/zb/Listen.class|com/sun/jna/Native.load",
@@ -613,12 +948,8 @@ $scopedWhitelist = @(
     "$wsLastOnesStanding|*win32-x86-64/libstdc++-6.dll|native",
     "$wsLastOnesStanding|*win32-x86-64/libgcc_s_seh-1.dll|native",
     "$wsLastOnesStanding|*win32-x86-64/libwinpthread-1.dll|native",
-
-    # ALife Voices: local/user-configured AI LLM & TTS HTTP requests (VoiceStudio, LM Studio, Player2, OpenAI, Anthropic, ElevenLabs)
     "$wsALifeVoices|*alifevoices/Providers.class|java/net/http/HttpClient.sendAsync",
     "$wsALifeVoices|*alifevoices/Tts`$VoiceStudio.class|java/net/http/HttpClient.sendAsync",
-
-    # PZO Engine Optimizer (prop11/PZO-Launcher): native/FFM engine agent, GitHub updater, dialogs, mod loader
     "pzo|*com/pzoptimizer/UpdateDialog.class|powershell.exe",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/lang/ProcessBuilder.start",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/net/URL.openConnection",
@@ -647,6 +978,7 @@ $scopedWhitelist = @(
 )
 
 function Test-IsWhitelisted($scope, $entryPath, $pattern, [switch]$Tier1) {
+    if (-not $scope) { return $false }
     foreach ($rule in $scopedWhitelist) {
         $parts = $rule.Split('|')
         if ($Tier1 -and $parts[2] -eq '*') { continue }
@@ -659,7 +991,7 @@ $stockPzPackages = [System.Collections.Generic.HashSet[string]]::new([System.Str
 @(
     "astar", "com", "de", "fmod", "generation", "gnu", "imgui", "io",
     "jassimp", "javax", "kotlin", "META-INF", "N3D", "okhttp3", "okio",
-    "org", "oshi", "pl", "se", "windows", "macos", "linux", "zombie"
+    "org", "oshi", "pl", "se", "tis", "windows", "macos", "linux", "zombie"
 ) | ForEach-Object { [void]$stockPzPackages.Add($_) }
 
 # 4.1. Scopes: "ws:<WorkshopID>" for files inside a Workshop item, "engine" for projectzomboid.jar, otherwise
@@ -667,6 +999,70 @@ $stockPzPackages = [System.Collections.Generic.HashSet[string]]::new([System.Str
 $workshopHashes = @{}   # sha256 -> scope of jars / native binaries inside Workshop items
 $manifestFiles = @{}    # full path (lowercase) -> @(sha256, scope) from install manifests
 $manifestHashes = @{}   # sha256 -> scope, for recognizing manifest files repackaged into a jar
+$fileHashCache = @{}    # full path (lowercase) -> sha256 (per run, zero redundant hashing)
+
+function Get-CachedFileHash($path) {
+    $k = $path.ToLower()
+    if ($fileHashCache.ContainsKey($k)) { return $fileHashCache[$k] }
+    try {
+        $h = [PzmgClassFile]::Sha256File($path)
+        $fileHashCache[$k] = $h
+        return $h
+    } catch { return "" }
+}
+
+$rulesPayload = (@(
+    "3.0.0",
+    ($tier1Patterns -join ','),
+    ($tier2Refs -join ','),
+    ($tier2Names -join ','),
+    ($nativeDangerApis -join ','),
+    ($luaTier1Patterns -join ','),
+    ($scopedWhitelist -join ','),
+    ($knownDevScripts -join ',')
+) -join '|')
+$rulesFingerprint = [PzmgClassFile]::Sha256([System.Text.Encoding]::UTF8.GetBytes($rulesPayload)).Substring(0, 16)
+$cleanCache = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+$script:cleanCacheDirty = $false
+$useScanCache = ($args -notcontains '--no-cache')
+
+function Get-ScanCachePath() {
+    $d = Join-Path $env:LOCALAPPDATA "PZ-ModGuard"
+    return (Join-Path $d "pzmg_scan_cache.json")
+}
+function Load-ScanCache() {
+    $script:cleanCache.Clear()
+    $p = Get-ScanCachePath
+    if (-not (Test-Path -LiteralPath $p)) { return }
+    try {
+        $obj = ConvertFrom-Json ([System.IO.File]::ReadAllText($p))
+        if ($obj -and $obj.rules -eq $rulesFingerprint -and $obj.clean) {
+            foreach ($k in $obj.clean) {
+                if ($k -and "$k".Contains('|')) { [void]$script:cleanCache.Add("$k") }
+            }
+        }
+    } catch {}
+}
+function Save-ScanCache() {
+    if (-not $script:cleanCacheDirty) { return }
+    try {
+        $p = Get-ScanCachePath
+        $dir = Split-Path $p
+        if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }
+        $items = @($script:cleanCache | Sort-Object | Select-Object -Last 20000)
+        $json = ConvertTo-Json -InputObject ([PSCustomObject]@{ rules = $rulesFingerprint; clean = $items }) -Depth 3 -Compress
+        [System.IO.File]::WriteAllText($p, $json, (New-Object System.Text.UTF8Encoding $false))
+    } catch {}
+}
+function Mark-CleanHash($scope, $sha) {
+    if ($scope -and $sha -and $sha.Length -eq 64) {
+        $k = "$scope|$sha"
+        if (-not $script:cleanCache.Contains($k)) {
+            [void]$script:cleanCache.Add($k)
+            $script:cleanCacheDirty = $true
+        }
+    }
+}
 
 function Get-WorkshopScope($path) {
     $m = [regex]::Match($path, '\\workshop\\content\\108600\\(\d+)\\')
@@ -686,7 +1082,7 @@ function Get-FileScope($path) {
             if ([string]::Equals($parentDir.TrimEnd('\'), $gm.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) { return "pzo" }
         }
     }
-    $h = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
+    $h = Get-CachedFileHash $path
     if ($workshopHashes.ContainsKey($h)) { return $workshopHashes[$h] }
     if ($manifestHashes.ContainsKey($h)) { return $manifestHashes[$h] }
     return ""
@@ -805,7 +1201,7 @@ function Add-RawHits($hits, $raw) {
 
 function Add-ClassHits($hits, [byte[]]$bytes, $entryName) {
     $raw = [System.Collections.Generic.List[string[]]]::new()
-    [PzmgClassFile]::ScanClass($bytes, $entryName, $tier1Patterns, $tier2Refs, $tier2Names, $raw)
+    [PzmgClassFile]::ScanClass($bytes, $entryName, $raw)
     Add-RawHits $hits $raw
 }
 
@@ -813,7 +1209,7 @@ function Add-ClassHits($hits, [byte[]]$bytes, $entryName) {
 function Add-JarHits($hits, $path, $classHashes) {
     $raw = [System.Collections.Generic.List[string[]]]::new()
     $fs = [System.IO.File]::OpenRead($path)
-    try { [PzmgClassFile]::ScanArchive($fs, "", $tier1Patterns, $tier2Refs, $tier2Names, $raw, $classHashes) }
+    try { [PzmgClassFile]::ScanArchive($fs, "", $raw, $classHashes) }
     finally { $fs.Dispose() }
     Add-RawHits $hits $raw
 }
@@ -843,7 +1239,9 @@ function Read-InstallManifests($gm) {
         foreach ($line in [System.IO.File]::ReadAllLines($mf)) {
             if (-not $line -or $line.StartsWith('#')) { continue }
             $rel, $sha = $line -split ' ', 2
-            $full = Join-Path $gm ($rel -replace '/', '\')
+            $full = [System.IO.Path]::GetFullPath((Join-Path $gm ($rel -replace '/', '\')))
+            $gmPrefix = [System.IO.Path]::GetFullPath($gm).TrimEnd('\') + '\'
+            if (-not $full.StartsWith($gmPrefix, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
             if (-not (Test-Path -LiteralPath $full)) { $missing.Add($full); continue }
             $manifestFiles[$full.ToLower()] = @($sha.Trim().ToLower(), $installManifests[$name])
             $manifestHashes[$sha.Trim().ToLower()] = $installManifests[$name]
@@ -885,7 +1283,7 @@ function Audit-PzEngine($gm, $reportLines) {
         return $null
     }
 
-    $pzHash = try { (Get-FileHash -LiteralPath $pzJarPath -Algorithm SHA256).Hash.ToLower() } catch { "" }
+    $pzHash = Get-CachedFileHash $pzJarPath
     $res = Select-UnlistedHits $hits "engine" $pzHash "projectzomboid.jar"
     if ($res.UserExceptions -and $res.UserExceptions.Count -gt 0) {
         $script:statsUserExceptions += $res.UserExceptions.Count
@@ -1140,7 +1538,7 @@ function Show-ExceptionsMenu() {
                 }
             }
             default {
-                # Return to caller
+                return
             }
         }
     }
@@ -1264,9 +1662,13 @@ $doScanGameRoot = ($doScanLauncher -or $doScanEngine)
 
 $nativeExts = @(
     ".exe", ".dll", ".so", ".dylib", ".sys", ".scr", ".com", ".msi",
-    ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".ps1", ".sh"
+    ".cpl", ".pif", ".lnk", ".reg", ".chm", ".scf", ".application", ".appref-ms",
+    ".msix", ".appx", ".xll", ".ocx", ".drv", ".ax", ".efi",
+    ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".sh"
 )
-$scanExts = @(".jar", ".class", ".lua", ".lbc", ".bin") + $nativeExts
+$disguisedExts = @(".bin", ".dat", ".pak", ".tmp", ".cache", ".raw")
+$scanExts = @(".jar", ".class", ".lua", ".lbc") + $nativeExts + $disguisedExts
+$toHashWs = [System.Collections.Generic.List[string]]::new()
 
 function Test-IsUnderUserMods($path) {
     foreach ($um in $targets.UserMods) {
@@ -1283,7 +1685,7 @@ function Add-ModFiles($root, $collectJars, $collectClasses, $collectNatives) {
         if ($ext -eq ".jar") { if ($collectJars) { $allJars.Add($f) } }
         elseif ($ext -eq ".class") { if ($collectClasses) { $allLooseClasses.Add($f) } }
         elseif ($ext -in @(".lua", ".lbc")) { if ($collectJars) { $allLuaFiles.Add($f) } }
-        elseif ($ext -eq ".bin") {
+        elseif ($disguisedExts -contains $ext) {
             if ($collectNatives -and -not $f.Name.StartsWith("chunkdata_", [System.StringComparison]::OrdinalIgnoreCase) -and -not $f.Name.StartsWith("worldmap", [System.StringComparison]::OrdinalIgnoreCase)) {
                 try {
                     $fs = [System.IO.File]::OpenRead($f.FullName)
@@ -1291,19 +1693,18 @@ function Add-ModFiles($root, $collectJars, $collectClasses, $collectNatives) {
                         $hdr = New-Object byte[] 64
                         $nRead = $fs.Read($hdr, 0, 64)
                         if ($nRead -lt 64) { $hdr = $hdr[0..([math]::Max(0, $nRead - 1))] }
-                        if ([PzmgClassFile]::IsNativeMagic($hdr) -or ($nRead -ge 2 -and $hdr[0] -eq 0x23 -and $hdr[1] -eq 0x21)) {
-                            $modNatives.Add($f)
-                        }
+                        if ([PzmgClassFile]::IsClassMagic($hdr)) { $allLooseClasses.Add($f) }
+                        elseif ([PzmgClassFile]::IsZipMagic($hdr)) { $allJars.Add($f) }
+                        elseif ([PzmgClassFile]::IsLuaBytecode($hdr)) { $allLuaFiles.Add($f) }
+                        elseif ([PzmgClassFile]::IsNativeMagic($hdr) -or ($nRead -ge 2 -and $hdr[0] -eq 0x23 -and $hdr[1] -eq 0x21)) { $modNatives.Add($f) }
                     } finally { $fs.Dispose() }
                 } catch {}
             }
         }
-        elseif ($collectNatives -and $nativeExts -contains $ext -and $f.FullName -ne $selfPath -and $f.FullName -ne $scriptPath) { $modNatives.Add($f) }
-        # Jars / native binaries / scripts inside Workshop items (and known manual-install .class overrides):
-        # byte-identical copies in a game folder inherit their scope
+        elseif ($collectNatives -and ($nativeExts -contains $ext -or [PzmgClassFile]::IsVersionedSo($f.Name)) -and $f.FullName -ne $selfPath -and $f.FullName -ne $scriptPath) { $modNatives.Add($f) }
         $wsScope = Get-WorkshopScope $f.FullName
-        if ($doScanGameRoot -and $wsScope -and ($ext -eq ".jar" -or $nativeExts -contains $ext -or ($ext -eq ".class" -and $manualClassOverrideScopes.ContainsKey($wsScope)))) {
-            $workshopHashes[(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()] = $wsScope
+        if ($doScanGameRoot -and $wsScope -and ($ext -eq ".jar" -or $nativeExts -contains $ext -or [PzmgClassFile]::IsVersionedSo($f.Name) -or ($ext -eq ".class" -and $manualClassOverrideScopes.ContainsKey($wsScope)))) {
+            $toHashWs.Add($f.FullName)
         }
     }
 }
@@ -1335,7 +1736,7 @@ if ($customPath) {
         foreach ($gm in $targets.GameRoot) {
             foreach ($path in [PzmgClassFile]::FindFiles($gm, @(".jar", ".class"))) {
                 $f = [System.IO.FileInfo]$path
-                if ($f.FullName -match '\\jre64\\' -or (Test-IsUnderUserMods $f.FullName) -or
+                if ($f.FullName -match '\\jre(64)?\\' -or (Test-IsUnderUserMods $f.FullName) -or
                     ($f.DirectoryName -eq $gm -and $stockPzJars -contains $f.Name)) { continue }
                 if ($f.Extension -eq ".jar") { $allJars.Add($f) } else { $gameRootClasses.Add($f) }
             }
@@ -1368,6 +1769,19 @@ if ($customPath) {
 }
 Write-Host "  - All Locations for Rogue Native Binaries (.dll, .exe, scripts)" -ForegroundColor DarkCyan
 
+if ($choice -eq "2") { $useScanCache = $false; $script:cleanCache.Clear() }
+if ($useScanCache) { Load-ScanCache }
+
+$scanSw = [System.Diagnostics.Stopwatch]::StartNew()
+if ($toHashWs.Count -gt 0) {
+    $hMap = [PzmgClassFile]::HashFilesParallel($toHashWs.ToArray())
+    foreach ($kv in $hMap.GetEnumerator()) {
+        $fileHashCache[$kv.Key.ToLower()] = $kv.Value
+        $wsSc = Get-WorkshopScope $kv.Key
+        if ($wsSc) { $workshopHashes[$kv.Value] = $wsSc }
+    }
+}
+
 Write-Host "`nStarting $scanProfileName..." -ForegroundColor Green
 
 $reportLines = [System.Collections.Generic.List[string]]::new()
@@ -1392,25 +1806,46 @@ function Write-Finding($severity, $msg) {
 
 # JVM options that load code before the game starts: agents run with full control over the JVM
 function Test-JvmOptions($text, $source) {
-    foreach ($m in [regex]::Matches($text, '-(agentlib|agentpath|javaagent):[^\s"]+')) {
+    foreach ($m in [regex]::Matches($text, '-(agentlib|agentpath|javaagent):[^\s"'']+')) {
         if ($whitelistedAgents -notcontains $m.Value) {
             Write-Finding "critical" "[CRITICAL] Unauthorized JVM Agent in ${source}: $($m.Value)"
         }
     }
-    foreach ($m in [regex]::Matches($text, '-Xbootclasspath[^\s"]*')) {
-        Write-Finding "critical" "[CRITICAL] Boot classpath override in ${source}: $($m.Value)"
+    foreach ($m in [regex]::Matches($text, '(-Xbootclasspath|--patch-module|-Xpatch:)[^\s"'']*')) {
+        Write-Finding "critical" "[CRITICAL] JVM class/module override in ${source}: $($m.Value)"
+    }
+    foreach ($m in [regex]::Matches($text, '-XX:(OnError|OnOutOfMemoryError)=("[^"]*"|''[^'']*''|[^\s"'']+)')) {
+        Write-Finding "critical" "[CRITICAL] Arbitrary command hook in ${source}: $($m.Value)"
+    }
+    foreach ($m in [regex]::Matches($text, '-Djava\.system\.class\.loader=[^\s"'']+')) {
+        Write-Finding "critical" "[CRITICAL] Custom system classloader in ${source}: $($m.Value)"
+    }
+    foreach ($m in [regex]::Matches($text, '-Djavax\.net\.ssl\.trustStore=[^\s"'']+')) {
+        Write-Finding "warning" "[WARNING / SUSPICIOUS] Custom TLS trustStore in ${source}: $($m.Value)"
+    }
+    foreach ($m in [regex]::Matches($text, '-Djava\.library\.path=([^\s"'']+)')) {
+        $v = $m.Groups[1].Value.ToLower()
+        if ($v -match 'temp|appdata|downloads|workshop|\.\.') {
+            Write-Finding "critical" "[CRITICAL] Suspicious native library path in ${source}: $($m.Value)"
+        }
     }
 }
 
-function Test-NativeBinary($n, $scope, $where) {
+$scriptExtsSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+@(".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta") | ForEach-Object { [void]$scriptExtsSet.Add($_) }
+
+function Test-NativeBinary($n, $scope, $where, $preScanned = $null) {
+    $isScript = $scriptExtsSet.Contains($n.Extension)
     if ($knownNativeFrameworks.ContainsKey($n.Name)) {
         $expected, $desc = $knownNativeFrameworks[$n.Name]
         if (Test-InScope $scope $expected) {
+            $nh = Get-CachedFileHash $n.FullName
             $bad = @()
-            try {
-                $nb = [System.IO.File]::ReadAllBytes($n.FullName)
-                $bad = [PzmgClassFile]::ScanNativeBytes($nb, $tier1Patterns, $nativeDangerApis)
-            } catch {}
+            if ($null -ne $preScanned) { $bad = $preScanned }
+            elseif (-not ($useScanCache -and $nh -and $script:cleanCache.Contains("$scope|$nh"))) {
+                $bad = [PzmgClassFile]::ScanNativeFile($n.FullName, $true)
+                if ($bad.Count -eq 0 -and $useScanCache -and $nh) { Mark-CleanHash $scope $nh }
+            }
             if ($bad.Count -gt 0) {
                 Write-Finding "critical" "[CRITICAL THREAT] Compromised Native Framework $($n.Name) ($($n.FullName)): contains '$($bad[0])'"
                 return
@@ -1422,10 +1857,36 @@ function Test-NativeBinary($n, $scope, $where) {
             Write-Finding "critical" "[CRITICAL] $($n.Name) is named like $desc but does not match its Workshop copy: $($n.FullName)"
         }
     } elseif (Test-IsKnownDevScript $scope $n.Name) {
+        $nh = Get-CachedFileHash $n.FullName
+        $bad = @()
+        if ($null -ne $preScanned) { $bad = $preScanned }
+        elseif (-not ($useScanCache -and $nh -and $script:cleanCache.Contains("$scope|$nh"))) {
+            $bad = [PzmgClassFile]::ScanNativeFile($n.FullName, (-not $isScript))
+        }
+        $unlisted = @($bad | Where-Object { -not (Test-IsWhitelisted $scope $n.Name $_ -Tier1) })
+        if ($unlisted.Count -gt 0) {
+            Write-Finding "critical" "[CRITICAL THREAT] Compromised dev/install script $($n.Name) ($($n.FullName)): contains '$($unlisted[0])'"
+            return
+        }
+        if ($useScanCache -and $nh) { Mark-CleanHash $scope $nh }
         Write-Host "  [i] Notice: Non-executing dev/install script: $($n.Name)" -ForegroundColor DarkGray
         $reportLines.Add("  [i] Notice: Non-executing dev/install script: $($n.FullName)")
-    } elseif (-not (Test-IsWhitelisted $scope $n.Name "native")) {
-        $nHash = try { (Get-FileHash -LiteralPath $n.FullName -Algorithm SHA256).Hash.ToLower() } catch { "" }
+    } elseif (Test-IsWhitelisted $scope $n.Name "native") {
+        $nh = Get-CachedFileHash $n.FullName
+        $bad = @()
+        if ($null -ne $preScanned) { $bad = $preScanned }
+        elseif (-not ($useScanCache -and $nh -and $script:cleanCache.Contains("$scope|$nh"))) {
+            $checkApis = (-not $isScript) -and ($n.Name.ToLower() -notin @("ffmpeg.bin", "yt-dlp.bin", "tv_engine.bin"))
+            $bad = [PzmgClassFile]::ScanNativeFile($n.FullName, $checkApis)
+        }
+        $unlisted = @($bad | Where-Object { -not (Test-IsWhitelisted $scope $n.Name $_ -Tier1) })
+        if ($unlisted.Count -gt 0) {
+            Write-Finding "critical" "[CRITICAL THREAT] Compromised whitelisted binary $($n.Name) ($($n.FullName)): contains '$($unlisted[0])'"
+            return
+        }
+        if ($useScanCache -and $nh) { Mark-CleanHash $scope $nh }
+    } else {
+        $nHash = Get-CachedFileHash $n.FullName
         $ex = Test-IsUserException $nHash "" $n.Name "native" 1 $n.Name
         if ($ex) {
             $script:statsUserExceptions++
@@ -1465,8 +1926,16 @@ if ($doScanGameRoot) {
                             }
                         }
                         if ($cfg.vmArgs) { Test-JvmOptions ($cfg.vmArgs -join ' ') $cfgName }
+                        $gmFull = [System.IO.Path]::GetFullPath($gm).TrimEnd('\') + '\'
                         foreach ($cp in $cpList) {
-                            if ($cp -and $cp -ne "." -and $stockPzJars -notcontains $cp) {
+                            if (-not $cp -or $cp -eq ".") { continue }
+                            if ($cp -match '\.\.' -or [System.IO.Path]::IsPathRooted($cp)) {
+                                $resolvedCp = if ([System.IO.Path]::IsPathRooted($cp)) { [System.IO.Path]::GetFullPath($cp) } else { [System.IO.Path]::GetFullPath((Join-Path $gm $cp)) }
+                                if (-not $resolvedCp.StartsWith($gmFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                    Write-Finding "critical" "[CRITICAL] Classpath escapes game directory in ${cfgName}: '$cp'"
+                                }
+                            }
+                            if ($stockPzJars -notcontains $cp) {
                                 Write-Finding "info" "[i] Notice: Launcher classpath includes '$cp' (scanned below)"
                             }
                         }
@@ -1487,10 +1956,19 @@ if ($doScanGameRoot) {
 
         # A.3. Audit Native Binaries in Game Root
         $natives = Get-ChildItem -File -LiteralPath $gm -ErrorAction SilentlyContinue |
-            Where-Object { $nativeExts -contains $_.Extension.ToLower() -and $_.FullName -ne $selfPath -and $_.FullName -ne $scriptPath }
+            Where-Object { ($nativeExts -contains $_.Extension.ToLower() -or [PzmgClassFile]::IsVersionedSo($_.Name)) -and $_.FullName -ne $selfPath -and $_.FullName -ne $scriptPath }
         foreach ($n in $natives) {
             $isStock = ($stockPzDlls -contains $n.Name -or $stockPzScripts -contains $n.Name -or $stockPzExes -contains $n.Name)
             if (-not $isStock) { Test-NativeBinary $n (Get-FileScope $n.FullName) " in Game Root" }
+        }
+        foreach ($sub in (Get-ChildItem -Directory -LiteralPath $gm -ErrorAction SilentlyContinue)) {
+            if ($sub.Name.ToLower() -in @("jre", "jre64", "media", "mods", "logs", "workshop")) { continue }
+            foreach ($nf in [PzmgClassFile]::FindFiles($sub.FullName, $nativeExts)) {
+                $nItem = [System.IO.FileInfo]$nf
+                if ($nItem.FullName -ne $selfPath -and $nItem.FullName -ne $scriptPath) {
+                    Test-NativeBinary $nItem (Get-FileScope $nItem.FullName) " in $($sub.Name)/"
+                }
+            }
         }
 
         # A.4. Base Game Engine Integrity & Malware Audit (projectzomboid.jar)
@@ -1513,10 +1991,58 @@ if ($doScanGameRoot) {
             }
         }
     }
+    # A.6. Steam Launch Options audit (read-only)
+    if ($doScanLauncher -and $steamPath -and (Test-Path -LiteralPath "$steamPath\userdata")) {
+        foreach ($vdf in Get-ChildItem -Path "$steamPath\userdata\*\config\localconfig.vdf" -ErrorAction SilentlyContinue) {
+            try {
+                $txt = [System.IO.File]::ReadAllText($vdf.FullName)
+                $st = [System.Collections.Generic.List[string]]::new()
+                $ky = $null; $val = $null
+                foreach ($m in [regex]::Matches($txt, '"((?:[^"\\]|\\.)*)"|[{}]|//[^\n]*')) {
+                    $t = $m.Value
+                    if ($t.StartsWith('//')) { continue }
+                    if ($t -eq '{') { $st.Add("$ky".ToLower()); $ky = $null }
+                    elseif ($t -eq '}') { if ($st.Count -gt 0) { $st.RemoveAt($st.Count - 1) } }
+                    elseif ($null -eq $ky) { $ky = $m.Groups[1].Value }
+                    else {
+                        if (($st -join '/') -eq 'userlocalconfigstore/software/valve/steam/apps/108600' -and $ky -ieq 'LaunchOptions') { $val = $m.Groups[1].Value }
+                        $ky = $null
+                    }
+                }
+                if ($val) {
+                    $opts = [regex]::Replace($val, '\\(.)', '$1')
+                    $cleaned = [regex]::Replace($opts, $ourLaunchPrefixRe, '', 'IgnoreCase')
+                    Test-JvmOptions $cleaned "Steam Launch Options ($($vdf.Directory.Parent.Name))"
+                }
+            } catch {}
+        }
+    }
 }
 
-# 6. EXECUTION B: Audit Native Binaries in Workshop & User Mod Dirs
-foreach ($n in $modNatives) { Test-NativeBinary $n (Get-WorkshopScope $n.FullName) "" }
+# 6. EXECUTION B: Audit Native Binaries in Workshop & User Mod Dirs (parallel Aho-Corasick + SHA-256 clean cache)
+if ($modNatives.Count -gt 0) {
+    $toScanPaths = [System.Collections.Generic.List[string]]::new()
+    $toScanFlags = [System.Collections.Generic.List[bool]]::new()
+    foreach ($n in $modNatives) {
+        $sc = Get-WorkshopScope $n.FullName
+        $isKnown = $knownNativeFrameworks.ContainsKey($n.Name) -or (Test-IsKnownDevScript $sc $n.Name) -or (Test-IsWhitelisted $sc $n.Name "native")
+        if (-not $isKnown) { continue }
+        $nh = Get-CachedFileHash $n.FullName
+        if ($useScanCache -and $nh -and $script:cleanCache.Contains("$sc|$nh")) { continue }
+        $isScript = $scriptExtsSet.Contains($n.Extension)
+        $chkApi = $knownNativeFrameworks.ContainsKey($n.Name) -or ((-not $isScript) -and ($n.Name.ToLower() -notin @("ffmpeg.bin", "yt-dlp.bin", "tv_engine.bin")))
+        $toScanPaths.Add($n.FullName)
+        $toScanFlags.Add($chkApi)
+    }
+    $natMap = @{}
+    if ($toScanPaths.Count -gt 0) {
+        $natMap = [PzmgClassFile]::ScanNativeFilesParallel($toScanPaths.ToArray(), $toScanFlags.ToArray())
+    }
+    foreach ($n in $modNatives) {
+        $pre = if ($natMap.ContainsKey($n.FullName)) { $natMap[$n.FullName] } else { $null }
+        Test-NativeBinary $n (Get-WorkshopScope $n.FullName) "" $pre
+    }
+}
 
 function Write-ScanResult($name, $path, $res, $okLine, $expiredNotice = $null, $fileHash = "") {
     if ($expiredNotice) {
@@ -1571,40 +2097,57 @@ function Write-ScanResult($name, $path, $res, $okLine, $expiredNotice = $null, $
     }
 }
 
-# 7. EXECUTION C: Scan JAR Packages
+# 7. EXECUTION C: Scan JAR Packages (parallel + SHA-256 clean cache + duplicate hash reuse)
 if ($allJars.Count -gt 0) {
     Write-Host "`nScanning $($allJars.Count) Mod JAR Packages..." -ForegroundColor DarkGray
-    $jarIdx = 0
-
+    $jarMeta = [System.Collections.Generic.List[object]]::new()
+    $toScanJarPaths = [System.Collections.Generic.List[string]]::new()
+    $toScanJarNeedCh = [System.Collections.Generic.List[bool]]::new()
+    $seenScanHashes = @{}
     foreach ($jar in $allJars) {
-        $jarIdx++
-        Show-ModProgressBar $jarIdx $allJars.Count $jar.Name
-
-        $scope = Get-FileScope $jar.FullName
-        $classHashes = $null
-        if (-not $scope) { $classHashes = [System.Collections.Generic.List[string]]::new() }
+        $jh = Get-CachedFileHash $jar.FullName
+        $sc = Get-FileScope $jar.FullName
+        $jarMeta.Add(@($jar, $sc, $jh))
+        if ($useScanCache -and $jh -and $sc -and $script:cleanCache.Contains("$sc|$jh")) { continue }
+        if ($jh -and $sc -and $seenScanHashes.ContainsKey($jh)) { continue }
+        if ($jh) { $seenScanHashes[$jh] = $jar.FullName }
+        $toScanJarPaths.Add($jar.FullName)
+        $toScanJarNeedCh.Add((-not $sc))
+    }
+    $jarScanMap = @{}
+    if ($toScanJarPaths.Count -gt 0) {
+        $jarScanMap = [PzmgClassFile]::ScanJarsParallel($toScanJarPaths.ToArray(), $toScanJarNeedCh.ToArray())
+    }
+    foreach ($entry in $jarMeta) {
+        $jar, $scope, $jarHash = $entry
         $hits = [System.Collections.Generic.List[object]]::new()
-        try {
-            Add-JarHits $hits $jar.FullName $classHashes
-        } catch {
-            Clear-ModProgressBar
-            Write-Host "  [?] Notice: Could not read $($jar.Name) (file locked or in use)." -ForegroundColor Yellow
-            continue
+        $classHashes = $null
+        if ($useScanCache -and $jarHash -and $scope -and $script:cleanCache.Contains("$scope|$jarHash")) {
+            # verified clean by exact SHA-256 + rules fingerprint
+        } else {
+            $lookupKey = if ($jarScanMap.ContainsKey($jar.FullName)) { $jar.FullName } elseif ($jarHash -and $seenScanHashes.ContainsKey($jarHash)) { $seenScanHashes[$jarHash] } else { $jar.FullName }
+            if ($jarScanMap.ContainsKey($lookupKey)) {
+                $rArr = $jarScanMap[$lookupKey]
+                if ($null -ne $rArr[2]) {
+                    Write-Host "  [?] Notice: Could not read $($jar.Name) ($($rArr[2]))." -ForegroundColor Yellow
+                    continue
+                }
+                if ($null -ne $rArr[0]) { Add-RawHits $hits $rArr[0] }
+                $classHashes = $rArr[1]
+            }
         }
-
-        # A game-folder jar repackaging only manifest-verified classes (e.g. an AOT cache) inherits their scope
         $origin = ""
-        if (-not $scope -and $classHashes.Count -gt 0) {
+        if (-not $scope -and $null -ne $classHashes -and $classHashes.Count -gt 0) {
             $scopes = @($classHashes | ForEach-Object { $manifestHashes[$_] } | Select-Object -Unique)
             if ($scopes.Count -eq 1 -and $scopes[0]) { $scope = $scopes[0]; $origin = ", classes match install manifest" }
         } elseif ($scope -and -not (Get-WorkshopScope $jar.FullName)) {
             $origin = ", identical to Workshop copy"
         }
-
-        Clear-ModProgressBar
-        $jarHash = try { (Get-FileHash -LiteralPath $jar.FullName -Algorithm SHA256).Hash.ToLower() } catch { "" }
         $expNotice = Get-ExpiredExceptionNotice $jarHash "" $jar.Name ""
         $res = Select-UnlistedHits $hits $scope $jarHash $jar.Name
+        if ($useScanCache -and $jarHash -and $scope -and $res.Critical.Count -eq 0 -and $res.Warning.Count -eq 0 -and $res.UserExceptions.Count -eq 0 -and -not $expNotice) {
+            Mark-CleanHash $scope $jarHash
+        }
         $okLine = if (Test-InScope $scope $wsPZ3D) { "[KNOWN FRAMEWORK] $($jar.Name) (PZ3D Camera Engine - Verified 0 Malicious Payloads$origin)" }
             elseif (Test-InScope $scope $wsZombieBuddy) { "[KNOWN FRAMEWORK] $($jar.Name) (Mod Loader - Verified 0 Malicious Payloads$origin)" }
             elseif (Test-InScope $scope $wsRichPres) { "[OK] $($jar.Name) (Discord Rich Presence - Verified Clean$origin)" }
@@ -1692,34 +2235,27 @@ if ($allLooseClasses.Count -gt 0) {
     }
 }
 
-# 8.3. EXECUTION E: Scan Mod Lua Scripts & Bytecode
+# 8.3. EXECUTION E: Scan Mod Lua Scripts & Bytecode (parallel in C#, zero PowerShell<->.NET per-file overhead)
 if ($allLuaFiles.Count -gt 0) {
     Write-Host "`nScanning $($allLuaFiles.Count) Mod Lua Scripts & Bytecode..." -ForegroundColor DarkGray
     $luaFlagged = 0
-    $lIdx = 0
-    foreach ($lf in $allLuaFiles) {
-        $lIdx++
-        if ($lIdx % 200 -eq 0 -or $lIdx -eq $allLuaFiles.Count) {
-            Show-ModProgressBar $lIdx $allLuaFiles.Count "Checking Lua scripts ($lIdx/$($allLuaFiles.Count))"
-        }
-        try { $bytes = [System.IO.File]::ReadAllBytes($lf.FullName) } catch { continue }
-        $raw = [System.Collections.Generic.List[string[]]]::new()
-        [PzmgClassFile]::ScanLuaBytes($bytes, "$($lf.Directory.Name)/$($lf.Name)", $luaTier1Patterns, $raw)
-        if ($raw.Count -gt 0) {
-            Clear-ModProgressBar
-            $hits = [System.Collections.Generic.List[object]]::new()
-            Add-RawHits $hits $raw
-            $scope = Get-WorkshopScope $lf.FullName
-            $lHash = [PzmgClassFile]::Sha256($bytes)
-            $expNotice = Get-ExpiredExceptionNotice $lHash "" $lf.Name ""
-            $res = Select-UnlistedHits $hits $scope $lHash $lf.Name
-            if ($res.Critical.Count -gt 0 -or $res.Warning.Count -gt 0 -or $res.UserExceptions.Count -gt 0 -or $expNotice) {
-                $luaFlagged++
-                Write-ScanResult $lf.Name $lf.FullName $res "[OK] $($lf.Name) clean." $expNotice $lHash
-            }
+    $luaPaths = @($allLuaFiles | ForEach-Object { $_.FullName })
+    $flaggedList = [PzmgClassFile]::ScanLuaFilesParallel($luaPaths)
+    foreach ($item in $flaggedList) {
+        $lfPath = [string]$item[0]
+        $lHash = [string]$item[1]
+        $rawHits = $item[2]
+        $lfName = [System.IO.Path]::GetFileName($lfPath)
+        $hits = [System.Collections.Generic.List[object]]::new()
+        Add-RawHits $hits $rawHits
+        $scope = Get-WorkshopScope $lfPath
+        $expNotice = Get-ExpiredExceptionNotice $lHash "" $lfName ""
+        $res = Select-UnlistedHits $hits $scope $lHash $lfName
+        if ($res.Critical.Count -gt 0 -or $res.Warning.Count -gt 0 -or $res.UserExceptions.Count -gt 0 -or $expNotice) {
+            $luaFlagged++
+            Write-ScanResult $lfName $lfPath $res "[OK] $lfName clean." $expNotice $lHash
         }
     }
-    Clear-ModProgressBar
     if ($luaFlagged -eq 0) {
         Write-Host "  [OK] All $($allLuaFiles.Count) Mod Lua scripts verified clean (0 malicious webhooks or sandbox escapes)" -ForegroundColor Green
         $reportLines.Add("  [OK] All $($allLuaFiles.Count) Mod Lua scripts verified clean.")
@@ -1730,7 +2266,10 @@ if ($allLuaFiles.Count -gt 0) {
 Write-Host "`n=================================================================" -ForegroundColor Cyan
 Write-Host "                        AUDIT SUMMARY                            " -ForegroundColor Cyan
 Write-Host "=================================================================" -ForegroundColor Cyan
-Write-Host "Profile Executed:      $scanProfileName"
+if ($useScanCache) { Save-ScanCache }
+$scanSw.Stop()
+$elapsedStr = "{0:F2}s" -f $scanSw.Elapsed.TotalSeconds
+Write-Host "Profile Executed:      $scanProfileName ($elapsedStr)"
 Write-Host "Workshop Locations:    $($targets.Workshop.Count)"
 Write-Host "Game Root Locations:   $($targets.GameRoot.Count)"
 Write-Host "User Mod Locations:    $($targets.UserMods.Count)"

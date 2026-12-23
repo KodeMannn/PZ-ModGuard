@@ -81,7 +81,7 @@ PZ-ModGuard features 5 selectable scan profiles and 2 Steam automation tools:
 
 ## 🔍 Key Features
 
-* **⚡ Ultra-Fast In-Memory Engine:** Windows (`PZ-ModGuard.ps1`) compiles an in-memory C# parser (`Add-Type`) and Linux executes native Python 3, scanning thousands of compiled classes per second and completing full audits in ~3 to 8 seconds with zero external dependencies.
+* **⚡ Ultra-Fast Multi-Core Aho-Corasick Engine (v3.0.0):** Windows (`PZ-ModGuard.ps1`) compiles a zero-backtracking C# **Aho-Corasick** multi-pattern byte automaton with `Parallel.ForEach` scanning across all CPU cores (~6.9s cold, **~0.8s warm** Quick Scan). Python (`pz_modguard.py`) uses C-level raw-byte scanning with `ThreadPoolExecutor` (~1.7s warm Quick Scan). Repeat Quick Scans verify every file's exact **SHA-256** against a rules-fingerprinted cache (`pzmg_scan_cache.json`) — any 1-bit change or rule update triggers a full rescan automatically. Full Deep Scan (`[2]`) and `--no-cache` always scan from scratch.
 * **🎮 Deep Base Engine Audit (`projectzomboid.jar`):** Audits all 23,800+ core game engine classes for trojans and backdoors without triggering false alarms on official engine code, while identifying 3rd-party injected mod packages (such as ZombieBuddy).
 * **🌐 Universal Platform & GOG Support:** Full compatibility with:
   * **Steam Workshop** (`steamapps/workshop/content/108600`) across all drives (`C:`, `D:`, `E:`, external NVMe SSDs).
@@ -89,7 +89,7 @@ PZ-ModGuard features 5 selectable scan profiles and 2 Steam automation tools:
   * **Portable Drop-in Execution:** Running `PZ-ModGuard.bat` directly from inside any game folder instantly recognizes it as the game root.
   * **Interactive Fallback:** Never crashes or aborts if installed in an unusual path—prompts for folder drag-and-drop.
   * **Local User Mods** (`%USERPROFILE%/Zomboid/mods` and `<GameRoot>/mods`).
-* **⚙️ Launcher Integrity & Environment Check:** Inspects `ProjectZomboid64.json`, launcher scripts (`.bat`/`.sh`), and global Java environment variables (`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`). Verifies that JVM agent arguments (`-agentlib:`, `-agentpath:`, `-javaagent:`) only reference trusted agents (like `zbNative`), and flags any `-Xbootclasspath` overrides.
+* **⚙️ Launcher Integrity, Steam Launch Options & DLL Side-Load Check (v3.0.0):** Inspects `ProjectZomboid64.json`/`ProjectZomboid32.json`, launcher scripts (`.bat`/`.sh`), Steam `localconfig.vdf` Launch Options (read-only), global Java environment variables (`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`), and non-JRE game subfolders (catching DLL side-loading). Flags unauthorized `-agentlib:`/`-agentpath:`/`-javaagent:`, `-Xbootclasspath`, `--patch-module`/`-Xpatch:`, `-XX:OnError=`/`-XX:OnOutOfMemoryError=`, `-Djava.system.class.loader=`, `-Djavax.net.ssl.trustStore=`, suspicious `-Djava.library.path=`, and classpath directory escapes.
 * **🔬 High-Precision JVM Bytecode Parser:** Parses each class file's constant pool (`0xCAFEBABE`) and resolves every method / field reference to `owner.member` (e.g. `java/lang/ProcessBuilder.start`). Tier 1 checks string literals; Tier 2 checks exact references, plus names used through reflection (`defineClass`). Malformed, corrupted, or encrypted class files are flagged.
 * **🎯 3-Tier Threat Engine:**
   * **Tier 1 (CRITICAL - Red):** Active malicious payloads (Discord webhooks, Telegram bots, token grabbers, shell invocation like `cmd.exe`/`powershell.exe`, Linux reverse shells, droppers like `curl`/`certutil`, and rogue `.exe`/`.dll`/`.vbs`/`.sh` files).
@@ -114,13 +114,13 @@ PZ-ModGuard features 5 selectable scan profiles and 2 Steam automation tools:
 | **Payload Droppers & Downloaders** | `certutil`, `bitsadmin`, `curl.exe` | **CRITICAL** |
 | **Info & Token Stealers** | Windows `\AppData\Roaming\discord`, Chrome User Data, Firefox profiles; Linux `.config/discord`, `.mozilla/firefox`, `.config/google-chrome` | **CRITICAL** |
 | **Persistence Mechanisms** | Windows `\Microsoft\Windows\Start Menu\Programs\Startup` | **CRITICAL** |
-| **Unauthorized Native Binaries** | Unwhitelisted `.exe`, `.dll`, `.so`, `.vbs`, `.bat`, `.cmd`, `.ps1`, `.sh` in mod folders or game root | **CRITICAL** |
+| **Unauthorized Native Binaries & Side-Loads** | Unwhitelisted `.exe`, `.dll`, `.so` (incl. `.so.*`), `.dylib`, `.sys`, `.cpl`, `.pif`, `.lnk`, `.reg`, `.chm`, `.scf`, `.msix`, `.vbs`, `.bat`, `.cmd`, `.ps1`, `.psm1`, `.sh` in mod folders, game root, or game subfolders | **CRITICAL** |
 | **Unauthorized JVM Agents & Overrides** | Unapproved `-agentlib:`, `-agentpath:`, `-javaagent:`, or `-Xbootclasspath` in launcher JSON, `.bat`/`.sh` scripts, or environment variables (`JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `JDK_JAVA_OPTIONS`) | **CRITICAL** |
 | **Tampered Game Folder Overrides** | Loose `.class` files in game directory with SHA-256 hash mismatches against mod install manifests (`pzopt-installed.txt`) | **CRITICAL** |
 | **Corrupt / Disguised Bytecode** | Malformed constant pools, truncated `.class` files, or non-class payloads claiming `0xCAFEBABE` | **WARNING** |
-| **Compromised Native Frameworks** | Known native `.dll`/`.so` binaries containing webhooks, stealer paths, or Win32 dropper/injection APIs (`URLDownloadToFile`, `WinHttpSendRequest`, `CryptUnprotectData`, `CreateRemoteThread`) | **CRITICAL** |
+| **Compromised Known Frameworks & Dev Scripts (v3.0.0)** | Continuous Tier 1/API scanning of all known native frameworks, embedded DLLs/EXEs inside JARs, whitelisted binaries, and dev/install scripts (never blindly skipped) | **CRITICAL** |
 | **Launcher `mainClass` Hijacking** | Modified `mainClass` entrypoint in `ProjectZomboid64.json` / `ProjectZomboid32.json` | **CRITICAL** |
-| **Lua Script Exfiltration & Escapes** | Mod `.lua` scripts containing Discord/Telegram webhooks, exfiltration relays, or Lua C/shell escapes (`os.execute`, `io.popen`, `package.loadlib`) | **CRITICAL** |
+| **Lua Script Exfiltration & Escapes (v3.0.0)** | Mod `.lua` scripts (including `.lua` hidden inside JARs) containing webhooks, C2 relays, LOLBins, stealers, `os.execute`, `io.popen`, `package.loadlib`, `loadstring(`, `string.dump`, `debug.getregistry`, `debug.sethook`, `ffi.cdef`, `ffi.load`, `socket.http`, `ssl.https` (raw or `\xHH`/`\NNN` escaped) | **CRITICAL** |
 | **Precompiled Lua Bytecode (`.lbc`)** | Compiled Lua bytecode (`\x1bLua` header or `.lbc` files) hiding script source code | **WARNING** |
 | **Disguised Archive Payloads** | Java `.class` (`0xCAFEBABE`), native PE/ELF/Mach-O binaries, or nested ZIPs disguised with fake extensions (`.png`, `.dat`, `.bin`) | **WARNING / CRITICAL** |
 | **Native Loading & FFI (JNI/JNA/LWJGL)** | `System.load`, `System.loadLibrary`, `Runtime.load*`, JNA `Native.load*` / `Function.getFunction`, LWJGL `Library.loadNative`, Java 21+ `Linker.nativeLinker` | **WARNING** |
@@ -128,6 +128,10 @@ PZ-ModGuard features 5 selectable scan profiles and 2 Steam automation tools:
 | **Network & Engine Exfiltration APIs** | `HttpClient.send*`, `URL.openConnection` / `openStream`, NIO `SocketChannel` / `DatagramChannel`, plus bundled `okhttp3/OkHttpClient.newCall` and `org/javacord` builders | **WARNING** |
 | **In-Memory Droppers & Self-Attach** | `URLClassLoader.<init>`, `defineClass`, `defineHiddenClass`, `VirtualMachine.attach`, `Instrumentation.redefineClasses` / `retransformClasses`, `sun/misc/Unsafe` | **WARNING** |
 | **Obfuscated Ciphers / Encryption** | `javax/crypto/Cipher.init`, `SecretKeySpec` | **WARNING** |
+| **Base64 / Annotation / Escape Obfuscation (v3.0.0)** | Base64-encoded Tier 1 payloads in Java literals, webhooks hidden in `@Annotation` UTF-8 entries, escaped slashes (`\/`), and Lua `\xHH` / `\NNN` escape-obfuscated payloads | **CRITICAL** |
+| **ZIP Slip & Archive Bombs (v3.0.0)** | Path traversal entries (`../`, `..\`, leading `/`, drive letters) inside `.jar`/`.zip`, nesting > depth 5, and entries > 512 MB | **CRITICAL / WARNING** |
+| **Expanded Stealers, LOLBins & C2 Relays (v3.0.0)** | `Network/Cookies`, `key4.db`, `logins.json`, Electrum/Exodus/MetaMask/Phantom, `Telegram Desktop/tdata`, `.kdbx`, `.aws/credentials`, `.kube/config`, `.docker/config.json`, `.npmrc`, `.pypirc`, `.git-credentials`, `ssfn`, `lsass.exe`, `Add-MpPreference`, `DisableRealtimeMonitoring`, `vssadmin delete`, `bcdedit /set`, `frombase64string`, `invoke-expression`, `downloadstring`, `ngrok`, `trycloudflare`, `interact.sh`, `oastify.com`, `pixeldrain.com/api`, `paste.ee/r/` | **CRITICAL** |
+| **Screen Capture, Clipboard, RMI & FFI Bypass (v3.0.0)** | `URLClassLoader.newInstance`, `Robot.createScreenCapture`, `Toolkit.getSystemClipboard`, `NativeLibrary.getInstance`, `SymbolLookup.libraryLookup`, `ToolProvider.getSystemJavaCompiler`, `Naming.lookup`, `LocateRegistry.getRegistry`, `Advapi32Util`, `defineHiddenClassWithClassData` | **WARNING** |
 | **Raw Network Sockets** | `java/net/Socket.<init>`, `java/net/ServerSocket.<init>`, `java/net/DatagramSocket.<init>` | **WARNING** |
 
 ---
