@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 3.0.1
+Version 3.0.0
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -33,7 +33,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "3.0.1"
+VERSION = "3.0.0"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -113,7 +113,6 @@ WS_BETTER_CAR_PHYSICS = "ws:2909035179"
 WS_LAST_ONES_STANDING = "ws:3830310103"
 WS_ALIFE_AI_COMMANDER = "ws:3850347827"
 WS_ALIFE_VOICES = "ws:3825569951"
-WS_KAVDS = "ws:3851900291"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 KNOWN_NATIVE_FRAMEWORKS = {
@@ -443,17 +442,6 @@ SCOPED_WHITELIST = [
     # ALife Voices: local/user-configured AI LLM & TTS HTTP requests (VoiceStudio, LM Studio, Player2, OpenAI, Anthropic, ElevenLabs)
     f"{WS_ALIFE_VOICES}|*alifevoices/Providers.class|java/net/http/HttpClient.sendAsync",
     f"{WS_ALIFE_VOICES}|*alifevoices/Tts$VoiceStudio.class|java/net/http/HttpClient.sendAsync",
-
-    # KAVDS (Kernel for Advanced Vehicle Dynamics Simulation): FMOD/Steam/optional native vehicle physics via Panama FFI, screenshot folder & optional photolab launch, loopback UDP telemetry (127.0.0.1:47800)
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/s.class|java/lang/foreign/Linker.nativeLinker",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/s.class|java/lang/foreign/SymbolLookup.libraryLookup",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/y$a.class|java/lang/foreign/Linker.nativeLinker",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/y$a.class|java/lang/foreign/SymbolLookup.libraryLookup",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/bb.class|java/lang/foreign/Linker.nativeLinker",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/bb.class|java/lang/foreign/SymbolLookup.libraryLookup",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/ar.class|java/lang/ProcessBuilder.start",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/av.class|java/lang/ProcessBuilder.start",
-    f"{WS_KAVDS}|*kamikaze/simdrive/pz/aT.class|java/net/DatagramSocket.<init>",
 
     # PZO Engine Optimizer (prop11/PZO-Launcher): native/FFM engine agent, GitHub updater, dialogs, mod loader
     "pzo|*com/pzoptimizer/UpdateDialog.class|powershell.exe",
