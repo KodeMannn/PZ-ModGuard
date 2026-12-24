@@ -1,6 +1,6 @@
 # =================================================================
 # Project Zomboid - Advanced Java & Binary Mod Guard
-# Version 3.0.0
+# Version 3.0.1
 # Standalone PowerShell scanner invoked by PZ-ModGuard.bat (-File).
 # DISCLAIMER: Provided 'AS IS' for heuristic security analysis.
 # No scanner guarantees 100% threat detection. Mod at your risk.
@@ -14,7 +14,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 3.0.0                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 3.0.1                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -701,6 +701,7 @@ $wsBetterCarPhysics = "ws:2909035179"
 $wsLastOnesStanding = "ws:3830310103"
 $wsALifeAICommander = "ws:3850347827"
 $wsALifeVoices      = "ws:3825569951"
+$wsKAVDS            = "ws:3851900291"
 
 # Native binaries expected inside one Workshop item (or as a byte-identical copy of it in the game folder)
 $knownNativeFrameworks = @{
@@ -950,6 +951,15 @@ $scopedWhitelist = @(
     "$wsLastOnesStanding|*win32-x86-64/libwinpthread-1.dll|native",
     "$wsALifeVoices|*alifevoices/Providers.class|java/net/http/HttpClient.sendAsync",
     "$wsALifeVoices|*alifevoices/Tts`$VoiceStudio.class|java/net/http/HttpClient.sendAsync",
+    "$wsKAVDS|*kamikaze/simdrive/pz/s.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsKAVDS|*kamikaze/simdrive/pz/s.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsKAVDS|*kamikaze/simdrive/pz/y`$a.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsKAVDS|*kamikaze/simdrive/pz/y`$a.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsKAVDS|*kamikaze/simdrive/pz/bb.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsKAVDS|*kamikaze/simdrive/pz/bb.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsKAVDS|*kamikaze/simdrive/pz/ar.class|java/lang/ProcessBuilder.start",
+    "$wsKAVDS|*kamikaze/simdrive/pz/av.class|java/lang/ProcessBuilder.start",
+    "$wsKAVDS|*kamikaze/simdrive/pz/aT.class|java/net/DatagramSocket.<init>",
     "pzo|*com/pzoptimizer/UpdateDialog.class|powershell.exe",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/lang/ProcessBuilder.start",
     "pzo|*com/pzoptimizer/UpdateDialog.class|java/net/URL.openConnection",
@@ -1012,7 +1022,7 @@ function Get-CachedFileHash($path) {
 }
 
 $rulesPayload = (@(
-    "3.0.0",
+    "3.0.1",
     ($tier1Patterns -join ','),
     ($tier2Refs -join ','),
     ($tier2Names -join ','),
