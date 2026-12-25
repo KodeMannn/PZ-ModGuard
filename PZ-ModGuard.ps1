@@ -1,6 +1,6 @@
-# =================================================================
+﻿# =================================================================
 # Project Zomboid - Advanced Java & Binary Mod Guard
-# Version 3.0.0
+# Version 3.0.1
 # Standalone PowerShell scanner invoked by PZ-ModGuard.bat (-File).
 # DISCLAIMER: Provided 'AS IS' for heuristic security analysis.
 # No scanner guarantees 100% threat detection. Mod at your risk.
@@ -14,7 +14,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 3.0.0                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 3.0.1                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -170,7 +170,7 @@ public static class PzmgClassFile {
     }
 
     static readonly Regex Archive = new Regex(@"\.(jar|zip)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    static readonly Regex Native = new Regex(@"\.(dll|exe|so(\.\d+)*|dylib|sys|scr|com|msi|cpl|pif|lnk|reg|chm|scf|application|appref-ms|msix|appx|xll|ocx|drv|ax|efi|bat|cmd|ps1|psm1|psd1|vbs|vbe|jse|wsf|wsh|hta|sh)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex Native = new Regex(@"\.(dll|exe|so(\.\d+)*|dylib|sys|scr|com|msi|cpl|pif|lnk|reg|chm|scf|application|appref-ms|msix|appx|xll|ocx|drv|ax|efi|bat|cmd|ps1|psm1|psd1|vbs|vbe|jse|wsf|wsh|hta|sh|bash|zsh)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex VersionedSo = new Regex(@"\.so\.\d+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex ZipSlip = new Regex(@"(^|[\\/])\.\.([\\/]|$)|^[\\/]|^[A-Za-z]:", RegexOptions.Compiled);
     static readonly Regex Base64Cand = new Regex(@"^[A-Za-z0-9+/]{24,}={0,2}$", RegexOptions.Compiled);
@@ -677,7 +677,7 @@ $stockPzScripts = @(
     "ProjectZomboid64.bat", "ProjectZomboid32.bat", "ProjectZomboid64ShowConsole.bat",
     "ProjectZomboidOpenGLDebug64.bat", "ProjectZomboidOpenGLDebug32.bat", "ProjectZomboidServer.bat"
 )
-$whitelistedAgents = @("-agentlib:zbNative", "-agentlib:pz3dLoader", "-agentlib:pzo_native64")
+$whitelistedAgents = @("-agentlib:zbNative", "-agentlib:pz3dLoader", "-agentlib:pzo_native64", "-javaagent:pzopt/agent/pzopt-agent.jar")
 $scriptPath = $PSCommandPath
 $selfPath = if ($env:PZMG_SELF) { $env:PZMG_SELF } else { $scriptPath }
 
@@ -724,9 +724,13 @@ $knownDevScripts = @(
     "$wsCarPhysics|build.ps1",
     "$wsCarPhysics|test.ps1",
     "$wsPzOpt|install.ps1",
+    "$wsPzOpt|install.sh",
+    "$wsPzOpt|install.bash",
+    "$wsPzOpt|pzopt-launch.cmd",
     "$wsPzOpt|Uninstall-PZ-Optimization.cmd",
     "$wsPzOpt|Uninstall-PZ-Optimization.bat",
     "$wsPzOpt|uninstall.sh",
+    "$wsPzOpt|uninstall-pz-optimization.bash",
     "$wsViewpointTW|build.ps1",
     "$wsLivingNPC|Start-Player2Chat-Release.cmd",
     "$wsLivingNPC|Stop-Player2Chat-Release.cmd",
@@ -921,6 +925,8 @@ $scopedWhitelist = @(
     "$wsPZ3D|*net/bytebuddy/*|*",
     "$wsPzOpt|*pzopt/Restart.class|powershell.exe",
     "$wsPzOpt|*pzopt/Uninstall.class|powershell.exe",
+    "$wsPzOpt|*pzopt/Uninstall.class|LD_PRELOAD",
+    "$wsPzOpt|*pzopt/PadLog.class|LD_PRELOAD",
     "$wsPzOpt|*pzopt/Restart.class|java/lang/ProcessBuilder.start",
     "$wsPzOpt|*pzopt/Uninstall.class|java/lang/ProcessBuilder.start",
     "$wsPzOpt|*pzopt/SoundProbe.class|java/lang/ProcessBuilder.start",
@@ -931,8 +937,66 @@ $scopedWhitelist = @(
     "$wsPzOpt|*gameStates/MainScreenState.class|java/lang/Runtime.exec",
     "$wsPzOpt|*pzopt/BenchResults.class|java/lang/ProcessBuilder.start",
     "$wsPzOpt|*pzopt/BenchSystem.class|java/lang/ProcessBuilder.start",
+    "$wsPzOpt|*pzopt/BenchPower.class|java/lang/ProcessBuilder.start",
+    "$wsPzOpt|*pzoptagent/Agent.class|java/lang/invoke/MethodHandles`$Lookup.defineClass",
+    "$wsPzOpt|*pzoptagent/Agent.class|defineClass",
+    "$wsPzOpt|*pzoptagent/Settings.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzoptagent/Settings.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/LuaJavaFast.class|java/lang/invoke/MethodHandles`$Lookup.defineHiddenClassWithClassData",
+    "$wsPzOpt|*pzopt/LuaJavaFast.class|defineHiddenClassWithClassData",
+    "$wsPzOpt|*pzopt/LuaJitCompiler.class|java/lang/invoke/MethodHandles`$Lookup.defineHiddenClassWithClassData",
+    "$wsPzOpt|*pzopt/LuaJitCompiler.class|defineHiddenClassWithClassData",
+    "$wsPzOpt|*pzopt/AudioLimiter.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/AudioLimiter.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/BenchGpu.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/BenchGpu.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/BenchPower.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/BenchPower.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/CorePlacement.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/Dlss.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/Dlss.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/FmodCore.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/FmodCore.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/GpuBoost.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/GpuBoost.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/GpuPstate.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/HdrMac.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/HdrMac.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/HdrWayland.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/HdrWayland.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/HdrWin.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/HdrWin.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/MacPresent.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/MacPresent.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/NativeLos.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/NativeLos.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/Pacing.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/Power.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/Power.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/SoundProbe.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/SoundProbe.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/ThreadNice.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/TimerSlack.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/UpscalerDeps.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/UserOptions.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/UserOptions.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/Vrr.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/Vrr.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/overrides/zombie/GameWindow.class|java/lang/System.loadLibrary",
+    "$wsPzOpt|*pzopt/overrides/zombie/popman/ZombiePopulationManager.class|java/lang/System.loadLibrary",
+    "$wsPzOpt|*pzopt/overrides/zombie/pathfind/nativeCode/PathfindNative.class|java/lang/System.loadLibrary",
+    "$wsPzOpt|*pzopt/overrides/zombie/iso/LightingJNI.class|java/lang/System.loadLibrary",
+    "$wsPzOpt|*pzopt/overrides/zombie/network/CoopMaster.class|java/lang/ProcessBuilder.start",
+    "$wsPzOpt|*pzopt/overrides/zombie/network/GameClient.class|java/lang/ProcessBuilder.start",
+    "$wsPzOpt|*pzopt/overrides/org/lwjglx/opengl/Display.class|java/lang/foreign/Linker.nativeLinker",
+    "$wsPzOpt|*pzopt/overrides/org/lwjglx/opengl/Display.class|java/lang/foreign/SymbolLookup.libraryLookup",
     "$wsPzOpt|*Uninstall-PZ-Optimization.cmd|native",
     "$wsPzOpt|*install.ps1|native",
+    "$wsPzOpt|*install.ps1|invoke-expression",
+    "$wsPzOpt|*install.ps1|invoke-webrequest",
+    "$wsPzOpt|*install.bash|curl -fssl",
+    "$wsPzOpt|*install.bash|python3 -c",
+    "$wsPzOpt|*uninstall-pz-optimization.bash|curl -fssl",
     "$wsDeadWorks|*deadworks/vehicles/Launcher.class|java/lang/ProcessBuilder.start",
     "$wsGridRV|*gridrv/HostLauncher.class|java/lang/ProcessBuilder.start",
     "$wsIsometricNoMore|inm/NativeMenuSafety.class|java/lang/instrument/Instrumentation.retransformClasses",
@@ -1012,7 +1076,7 @@ function Get-CachedFileHash($path) {
 }
 
 $rulesPayload = (@(
-    "3.0.0",
+    "3.0.1",
     ($tier1Patterns -join ','),
     ($tier2Refs -join ','),
     ($tier2Names -join ','),
@@ -1074,7 +1138,12 @@ function Get-FileScope($path) {
     $s = Get-WorkshopScope $path
     if ($s) { return $s }
     $lp = $path.ToLower()
-    if ($manifestFiles.ContainsKey($lp)) { return $manifestFiles[$lp][1] }
+    if ($manifestFiles.ContainsKey($lp)) {
+        $expectedSha, $mScope = $manifestFiles[$lp]
+        $actualSha = Get-CachedFileHash $path
+        if ($actualSha -and $actualSha.ToLower() -eq $expectedSha) { return $mScope }
+        return ""
+    }
     $leaf = Split-Path $path -Leaf
     $parentDir = Split-Path $path -Parent
     if ($leaf.ToLower() -in @("pzo_native64.dll", "libpzo_native64.so", "libpzo_native64.dylib", "pzoptimengine.jar")) {
@@ -1664,11 +1733,12 @@ $nativeExts = @(
     ".exe", ".dll", ".so", ".dylib", ".sys", ".scr", ".com", ".msi",
     ".cpl", ".pif", ".lnk", ".reg", ".chm", ".scf", ".application", ".appref-ms",
     ".msix", ".appx", ".xll", ".ocx", ".drv", ".ax", ".efi",
-    ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".sh"
+    ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".sh", ".bash", ".zsh"
 )
 $disguisedExts = @(".bin", ".dat", ".pak", ".tmp", ".cache", ".raw")
-$scanExts = @(".jar", ".class", ".lua", ".lbc") + $nativeExts + $disguisedExts
+$scanExts = @(".jar", ".class", ".lua", ".lbc", ".info") + $nativeExts + $disguisedExts
 $toHashWs = [System.Collections.Generic.List[string]]::new()
+$modInfoFindings = [System.Collections.Generic.List[object]]::new()
 
 function Test-IsUnderUserMods($path) {
     foreach ($um in $targets.UserMods) {
@@ -1679,9 +1749,32 @@ function Test-IsUnderUserMods($path) {
 
 # Sorts one folder walk into jars, loose classes, Lua scripts, and native binaries / scripts
 function Add-ModFiles($root, $collectJars, $collectClasses, $collectNatives) {
+    $rootPrefix = [System.IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
     foreach ($path in [PzmgClassFile]::FindFiles($root, $scanExts)) {
         $f = [System.IO.FileInfo]$path
         $ext = $f.Extension.ToLower()
+        if ($ext -eq ".info") {
+            if ($collectJars -and $f.Name -ieq "mod.info" -and $f.Length -le 1000000) {
+                try {
+                    $wm = [regex]::Match($f.FullName, '\\workshop\\content\\108600\\\d+\\')
+                    $boundary = if ($wm.Success) { [System.IO.Path]::GetFullPath($f.FullName.Substring(0, $wm.Index + $wm.Length)).TrimEnd('\') + '\' } else { $rootPrefix }
+                    foreach ($line in [System.IO.File]::ReadAllLines($f.FullName)) {
+                        if ($line -match '^\s*javaJarFile\s*=\s*(.+?)\s*$') {
+                            $relJ = $Matches[1].Trim().Trim('"').Trim("'")
+                            if (-not $relJ) { continue }
+                            $resolvedJ = if ([System.IO.Path]::IsPathRooted($relJ)) { [System.IO.Path]::GetFullPath($relJ) } else { [System.IO.Path]::GetFullPath((Join-Path $f.DirectoryName ($relJ -replace '/', '\'))) }
+                            if (-not $resolvedJ.StartsWith($boundary, [System.StringComparison]::OrdinalIgnoreCase)) {
+                                $modInfoFindings.Add(@("critical", "[CRITICAL] mod.info javaJarFile escapes mod directory: $($f.FullName) -> $relJ"))
+                            } elseif ((Test-Path -LiteralPath $resolvedJ -PathType Leaf) -and ([System.IO.Path]::GetExtension($resolvedJ).ToLower() -ne ".jar")) {
+                                $allJars.Add([System.IO.FileInfo]$resolvedJ)
+                                $modInfoFindings.Add(@("warning", "[WARNING / SUSPICIOUS] mod.info javaJarFile points to non-JAR file: $($f.FullName) -> $relJ"))
+                            }
+                        }
+                    }
+                } catch {}
+            }
+            continue
+        }
         if ($ext -eq ".jar") { if ($collectJars) { $allJars.Add($f) } }
         elseif ($ext -eq ".class") { if ($collectClasses) { $allLooseClasses.Add($f) } }
         elseif ($ext -in @(".lua", ".lbc")) { if ($collectJars) { $allLuaFiles.Add($f) } }
@@ -1829,10 +1922,16 @@ function Test-JvmOptions($text, $source) {
             Write-Finding "critical" "[CRITICAL] Suspicious native library path in ${source}: $($m.Value)"
         }
     }
+    if ([regex]::IsMatch($text, '(?i)(?:^|[\s,=:"''-])policy\s*=\s*allow[-_]?all\b')) {
+        Write-Finding "warning" "[WARNING / SUSPICIOUS] Dangerous ZombieBuddy setting in ${source}: 'policy=allow-all' disables Java mod confirmation prompts — remove it!"
+    }
+    foreach ($m in [regex]::Matches($text, '(?i)(?:^|[\s,=:"''-])(patches_jar\s*=\s*[^\s"'']+)')) {
+        Write-Finding "critical" "[CRITICAL] Unauthorized ZombieBuddy patches_jar injection in ${source}: $($m.Groups[1].Value)"
+    }
 }
 
 $scriptExtsSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-@(".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta") | ForEach-Object { [void]$scriptExtsSet.Add($_) }
+@(".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".bash", ".zsh", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta") | ForEach-Object { [void]$scriptExtsSet.Add($_) }
 
 function Test-NativeBinary($n, $scope, $where, $preScanned = $null) {
     $isScript = $scriptExtsSet.Contains($n.Extension)
@@ -2017,6 +2116,10 @@ if ($doScanGameRoot) {
             } catch {}
         }
     }
+}
+
+foreach ($mf in $modInfoFindings) {
+    Write-Finding $mf[0] $mf[1]
 }
 
 # 6. EXECUTION B: Audit Native Binaries in Workshop & User Mod Dirs (parallel Aho-Corasick + SHA-256 clean cache)

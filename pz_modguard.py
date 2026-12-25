@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 3.0.0
+Version 3.0.1
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -33,7 +33,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "3.0.0"
+VERSION = "3.0.1"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -82,7 +82,8 @@ LAUNCHER_SCRIPTS = [
 WHITELISTED_AGENTS = {
     "-agentlib:zbNative", "-agentlib:pz3dLoader",
     "-agentlib:libzbNative", "-agentlib:libpz3dLoader",
-    "-agentlib:pzo_native64", "-agentlib:libpzo_native64"
+    "-agentlib:pzo_native64", "-agentlib:libpzo_native64",
+    "-javaagent:pzopt/agent/pzopt-agent.jar"
 }
 
 STOCK_PZ_JARS = {"projectzomboid.jar"}
@@ -140,9 +141,12 @@ KNOWN_DEV_SCRIPTS = [
     f"{WS_CARPHYSICS}|test.sh",
     f"{WS_PZOPT}|install.ps1",
     f"{WS_PZOPT}|install.sh",
+    f"{WS_PZOPT}|install.bash",
+    f"{WS_PZOPT}|pzopt-launch.cmd",
     f"{WS_PZOPT}|Uninstall-PZ-Optimization.cmd",
     f"{WS_PZOPT}|Uninstall-PZ-Optimization.bat",
     f"{WS_PZOPT}|uninstall.sh",
+    f"{WS_PZOPT}|uninstall-pz-optimization.bash",
     f"{WS_VIEWPOINT_TW}|build.ps1",
     f"{WS_VIEWPOINT_TW}|build.sh",
     f"{WS_LIVING_NPC}|Start-Player2Chat-Release.cmd",
@@ -398,9 +402,11 @@ SCOPED_WHITELIST = [
     f"{WS_PZ3D}|*ClassFileLocator*|java/net/URLClassLoader.<init>",
     f"{WS_PZ3D}|*net/bytebuddy/*|*",
 
-    # PZ_Optimization: restart / uninstall helpers run hidden PowerShell (or /bin/sh), sound probe, updater, overrides
+    # PZ_Optimization: restart / uninstall helpers run hidden PowerShell (or /bin/sh), sound probe, updater, Build 42.22+ signed-jar agent, Panama FFI perf modules, overrides
     f"{WS_PZOPT}|*pzopt/Restart.class|powershell.exe",
     f"{WS_PZOPT}|*pzopt/Uninstall.class|powershell.exe",
+    f"{WS_PZOPT}|*pzopt/Uninstall.class|LD_PRELOAD",
+    f"{WS_PZOPT}|*pzopt/PadLog.class|LD_PRELOAD",
     f"{WS_PZOPT}|*pzopt/Restart.class|java/lang/ProcessBuilder.start",
     f"{WS_PZOPT}|*pzopt/Uninstall.class|java/lang/ProcessBuilder.start",
     f"{WS_PZOPT}|*pzopt/SoundProbe.class|java/lang/ProcessBuilder.start",
@@ -411,8 +417,66 @@ SCOPED_WHITELIST = [
     f"{WS_PZOPT}|*gameStates/MainScreenState.class|java/lang/Runtime.exec",
     f"{WS_PZOPT}|*pzopt/BenchResults.class|java/lang/ProcessBuilder.start",
     f"{WS_PZOPT}|*pzopt/BenchSystem.class|java/lang/ProcessBuilder.start",
+    f"{WS_PZOPT}|*pzopt/BenchPower.class|java/lang/ProcessBuilder.start",
+    f"{WS_PZOPT}|*pzoptagent/Agent.class|java/lang/invoke/MethodHandles$Lookup.defineClass",
+    f"{WS_PZOPT}|*pzoptagent/Agent.class|defineClass",
+    f"{WS_PZOPT}|*pzoptagent/Settings.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzoptagent/Settings.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/LuaJavaFast.class|java/lang/invoke/MethodHandles$Lookup.defineHiddenClassWithClassData",
+    f"{WS_PZOPT}|*pzopt/LuaJavaFast.class|defineHiddenClassWithClassData",
+    f"{WS_PZOPT}|*pzopt/LuaJitCompiler.class|java/lang/invoke/MethodHandles$Lookup.defineHiddenClassWithClassData",
+    f"{WS_PZOPT}|*pzopt/LuaJitCompiler.class|defineHiddenClassWithClassData",
+    f"{WS_PZOPT}|*pzopt/AudioLimiter.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/AudioLimiter.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/BenchGpu.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/BenchGpu.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/BenchPower.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/BenchPower.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/CorePlacement.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/Dlss.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/Dlss.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/FmodCore.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/FmodCore.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/GpuBoost.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/GpuBoost.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/GpuPstate.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/HdrMac.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/HdrMac.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/HdrWayland.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/HdrWayland.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/HdrWin.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/HdrWin.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/MacPresent.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/MacPresent.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/NativeLos.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/NativeLos.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/Pacing.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/Power.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/Power.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/SoundProbe.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/SoundProbe.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/ThreadNice.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/TimerSlack.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/UpscalerDeps.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/UserOptions.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/UserOptions.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/Vrr.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/Vrr.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/overrides/zombie/GameWindow.class|java/lang/System.loadLibrary",
+    f"{WS_PZOPT}|*pzopt/overrides/zombie/popman/ZombiePopulationManager.class|java/lang/System.loadLibrary",
+    f"{WS_PZOPT}|*pzopt/overrides/zombie/pathfind/nativeCode/PathfindNative.class|java/lang/System.loadLibrary",
+    f"{WS_PZOPT}|*pzopt/overrides/zombie/iso/LightingJNI.class|java/lang/System.loadLibrary",
+    f"{WS_PZOPT}|*pzopt/overrides/zombie/network/CoopMaster.class|java/lang/ProcessBuilder.start",
+    f"{WS_PZOPT}|*pzopt/overrides/zombie/network/GameClient.class|java/lang/ProcessBuilder.start",
+    f"{WS_PZOPT}|*pzopt/overrides/org/lwjglx/opengl/Display.class|java/lang/foreign/Linker.nativeLinker",
+    f"{WS_PZOPT}|*pzopt/overrides/org/lwjglx/opengl/Display.class|java/lang/foreign/SymbolLookup.libraryLookup",
     f"{WS_PZOPT}|*Uninstall-PZ-Optimization.cmd|native",
     f"{WS_PZOPT}|*install.ps1|native",
+    f"{WS_PZOPT}|*install.ps1|invoke-expression",
+    f"{WS_PZOPT}|*install.ps1|invoke-webrequest",
+    f"{WS_PZOPT}|*install.bash|curl -fssl",
+    f"{WS_PZOPT}|*install.bash|python3 -c",
+    f"{WS_PZOPT}|*uninstall-pz-optimization.bash|curl -fssl",
 
     # DeadWorks Vehicle Framework & GridRV: Coop host server launcher restarts GameServer with -javaagent for ZombieBuddy
     f"{WS_DEADWORKS}|*deadworks/vehicles/Launcher.class|java/lang/ProcessBuilder.start",
@@ -487,14 +551,14 @@ NATIVE_EXTS = {
     ".exe", ".dll", ".so", ".dylib", ".sys", ".scr", ".com", ".msi",
     ".cpl", ".pif", ".lnk", ".reg", ".chm", ".scf", ".application", ".appref-ms",
     ".msix", ".appx", ".xll", ".ocx", ".drv", ".ax", ".efi",
-    ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".sh"
+    ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".sh", ".bash", ".zsh"
 }
 DISGUISED_CHECK_EXTS = {".bin", ".dat", ".pak", ".tmp", ".cache", ".raw"}
-SCAN_EXTS = {".jar", ".class", ".lua", ".lbc"} | NATIVE_EXTS | DISGUISED_CHECK_EXTS
+SCAN_EXTS = {".jar", ".class", ".lua", ".lbc", ".info"} | NATIVE_EXTS | DISGUISED_CHECK_EXTS
 
 ARCHIVE_RE = re.compile(r"\.(jar|zip)$", re.I)
 EMBEDDED_NATIVE_RE = re.compile(
-    r"\.(dll|exe|so(\.\d+)*|dylib|sys|scr|com|msi|cpl|pif|lnk|reg|chm|scf|application|appref-ms|msix|appx|xll|ocx|drv|ax|efi|bat|cmd|ps1|psm1|psd1|vbs|vbe|jse|wsf|wsh|hta|sh)$",
+    r"\.(dll|exe|so(\.\d+)*|dylib|sys|scr|com|msi|cpl|pif|lnk|reg|chm|scf|application|appref-ms|msix|appx|xll|ocx|drv|ax|efi|bat|cmd|ps1|psm1|psd1|vbs|vbe|jse|wsf|wsh|hta|sh|bash|zsh)$",
     re.I,
 )
 VERSIONED_SO_RE = re.compile(r"\.so\.\d+", re.I)
@@ -1020,7 +1084,14 @@ def get_file_scope(path, precomputed_hash: str = "") -> str:
         return s
     np = norm(path).lower()
     if np in MANIFEST_FILES:
-        return MANIFEST_FILES[np][1]
+        expected_sha, m_scope = MANIFEST_FILES[np]
+        try:
+            actual = (precomputed_hash or sha256_file(path)).lower()
+            if actual and actual == expected_sha:
+                return m_scope
+        except OSError:
+            pass
+        return ""
     leaf = Path(path).name.lower()
     if leaf in ("pzo_native64.dll", "libpzo_native64.so", "libpzo_native64.dylib", "pzoptimengine.jar") and norm(Path(path).parent) in GAME_ROOT_DIRS:
         return "pzo"
@@ -1053,7 +1124,7 @@ def read_install_manifests(gm: Path) -> list:
             if not full.exists():
                 missing.append(str(full))
                 continue
-            MANIFEST_FILES[norm(full)] = (sha.strip().lower(), scope)
+            MANIFEST_FILES[norm(full).lower()] = (sha.strip().lower(), scope)
             MANIFEST_HASHES[sha.strip().lower()] = scope
     return missing
 
@@ -1509,9 +1580,13 @@ class Scan:
             val = m.group(1).lower()
             if any(bad in val for bad in ("temp", "appdata", "downloads", "workshop", "..")):
                 self.finding("critical", f"[CRITICAL] Suspicious native library path in {source}: {m.group(0)}")
+        if re.search(r'(?i)(?:^|[\s,=:"\'-])policy\s*=\s*allow[-_]?all\b', text):
+            self.finding("warning", f"[WARNING / SUSPICIOUS] Dangerous ZombieBuddy setting in {source}: 'policy=allow-all' disables Java mod confirmation prompts — remove it!")
+        for m in re.finditer(r'(?i)(?:^|[\s,=:"\'-])(patches_jar\s*=\s*[^\s"\']+)', text):
+            self.finding("critical", f"[CRITICAL] Unauthorized ZombieBuddy patches_jar injection in {source}: {m.group(1)}")
 
     def native_binary(self, n: Path, scope: str, where: str):
-        is_script = n.suffix.lower() in (".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta")
+        is_script = n.suffix.lower() in (".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".bash", ".zsh", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta")
         if n.name in KNOWN_NATIVE_FRAMEWORKS:
             expected, desc = KNOWN_NATIVE_FRAMEWORKS[n.name]
             if in_scope(scope, expected):
@@ -1884,13 +1959,37 @@ def main(profile=None, use_cache: bool = True):
     do_scan_game_root = do_scan_launcher or do_scan_engine
     GAME_ROOT_DIRS.clear()
     GAME_ROOT_DIRS.update(norm(gm) for gm in targets["GameRoot"])
-    all_lua_files, all_jars, all_loose_classes, game_root_classes, mod_natives = [], [], [], [], []
+    all_lua_files, all_jars, all_loose_classes, game_root_classes, mod_natives, mod_info_findings = [], [], [], [], [], []
     user_mod_dirs = [norm(um) + os.sep for um in targets["UserMods"]]
     to_hash_ws = []
 
     def add_mod_files(root, jars: bool, classes: bool, natives: bool):
+        root_norm = norm(root) + os.sep
         for f in find_files(root, SCAN_EXTS):
             ext = f.suffix.lower()
+            if ext == ".info":
+                if jars and f.name.lower() == "mod.info":
+                    try:
+                        if f.stat().st_size <= 1_000_000:
+                            ws_m = WORKSHOP_RE.search(str(f))
+                            boundary = norm(str(f)[:ws_m.end()]) + os.sep if ws_m else root_norm
+                            for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+                                jm = re.match(r"^\s*javaJarFile\s*=\s*(.+?)\s*$", line, re.I)
+                                if not jm:
+                                    continue
+                                rel_j = jm.group(1).strip().strip('"').strip("'")
+                                if not rel_j:
+                                    continue
+                                target_j = Path(rel_j) if os.path.isabs(rel_j) else (f.parent / rel_j)
+                                nt = norm(target_j)
+                                if not nt.startswith(boundary):
+                                    mod_info_findings.append(("critical", f"[CRITICAL] mod.info javaJarFile escapes mod directory: {f} -> {rel_j}"))
+                                elif target_j.is_file() and target_j.suffix.lower() != ".jar":
+                                    all_jars.append(target_j)
+                                    mod_info_findings.append(("warning", f"[WARNING / SUSPICIOUS] mod.info javaJarFile points to non-JAR file: {f} -> {rel_j}"))
+                    except OSError:
+                        pass
+                continue
             if ext == ".jar":
                 if jars:
                     all_jars.append(f)
@@ -2070,11 +2169,15 @@ def main(profile=None, use_cache: bool = True):
                     cleaned = OUR_LAUNCH_PREFIX_RE.sub("", opts)
                     scan.jvm_options(cleaned, f"Steam Launch Options ({vdf.parent.parent.name})")
 
+    # Emit any mod.info javaJarFile security findings (path escapes / disguised non-JARs)
+    for sev, msg in mod_info_findings:
+        scan.finding(sev, msg)
+
     # B. Audit Native Binaries in Workshop & User Mod Dirs (parallel content scan with SHA-256 clean cache)
     if mod_natives:
         def _prep_native(n: Path):
             sc = get_workshop_scope(n)
-            is_script = n.suffix.lower() in (".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta")
+            is_script = n.suffix.lower() in (".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".sh", ".bash", ".zsh", ".vbs", ".vbe", ".jse", ".wsf", ".wsh", ".hta")
             try:
                 nh = sha256_file(n)
             except OSError:
