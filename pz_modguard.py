@@ -2,7 +2,7 @@
 """
 Project Zomboid - Advanced Java & Binary Mod Guard
 Cross-Platform Core Security Scanner (Linux, SteamOS / Steam Deck, Windows, macOS)
-Version 3.0.1
+Version 3.0.2
 Discord: https://discord.gg/5rmsnwMPez
 Coded with the assistance of Google Gemini and Claude Code
 Zero external dependencies - standard library only
@@ -33,7 +33,7 @@ import platform
 from pathlib import Path
 from datetime import datetime
 
-VERSION = "3.0.1"
+VERSION = "3.0.2"
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -446,6 +446,7 @@ SCOPED_WHITELIST = [
     f"{WS_PZOPT}|*pzopt/HdrWayland.class|java/lang/foreign/SymbolLookup.libraryLookup",
     f"{WS_PZOPT}|*pzopt/HdrWin.class|java/lang/foreign/Linker.nativeLinker",
     f"{WS_PZOPT}|*pzopt/HdrWin.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    f"{WS_PZOPT}|*pzopt/LightPages.class|java/lang/foreign/Linker.nativeLinker",
     f"{WS_PZOPT}|*pzopt/MacPresent.class|java/lang/foreign/Linker.nativeLinker",
     f"{WS_PZOPT}|*pzopt/MacPresent.class|java/lang/foreign/SymbolLookup.libraryLookup",
     f"{WS_PZOPT}|*pzopt/NativeLos.class|java/lang/foreign/Linker.nativeLinker",

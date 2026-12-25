@@ -1,6 +1,6 @@
 ﻿# =================================================================
 # Project Zomboid - Advanced Java & Binary Mod Guard
-# Version 3.0.1
+# Version 3.0.2
 # Standalone PowerShell scanner invoked by PZ-ModGuard.bat (-File).
 # DISCLAIMER: Provided 'AS IS' for heuristic security analysis.
 # No scanner guarantees 100% threat detection. Mod at your risk.
@@ -14,7 +14,7 @@ $encoding = [System.Text.Encoding]::GetEncoding("ISO-8859-1")
 Clear-Host
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "       PROJECT ZOMBOID - ADVANCED JAVA & BINARY MOD GUARD        " -ForegroundColor Cyan
-Write-Host "                        Version 3.0.1                            " -ForegroundColor DarkCyan
+Write-Host "                        Version 3.0.2                            " -ForegroundColor DarkCyan
 Write-Host "            Discord: https://discord.gg/5rmsnwMPez               " -ForegroundColor DarkGray
 Write-Host "   Coded with the assistance of Google Gemini and Claude Code    " -ForegroundColor DarkGray
 Write-Host "=================================================================" -ForegroundColor Cyan
@@ -966,6 +966,7 @@ $scopedWhitelist = @(
     "$wsPzOpt|*pzopt/HdrWayland.class|java/lang/foreign/SymbolLookup.libraryLookup",
     "$wsPzOpt|*pzopt/HdrWin.class|java/lang/foreign/Linker.nativeLinker",
     "$wsPzOpt|*pzopt/HdrWin.class|java/lang/foreign/SymbolLookup.libraryLookup",
+    "$wsPzOpt|*pzopt/LightPages.class|java/lang/foreign/Linker.nativeLinker",
     "$wsPzOpt|*pzopt/MacPresent.class|java/lang/foreign/Linker.nativeLinker",
     "$wsPzOpt|*pzopt/MacPresent.class|java/lang/foreign/SymbolLookup.libraryLookup",
     "$wsPzOpt|*pzopt/NativeLos.class|java/lang/foreign/Linker.nativeLinker",
@@ -1076,7 +1077,7 @@ function Get-CachedFileHash($path) {
 }
 
 $rulesPayload = (@(
-    "3.0.1",
+    "3.0.2",
     ($tier1Patterns -join ','),
     ($tier2Refs -join ','),
     ($tier2Names -join ','),
