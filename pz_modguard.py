@@ -185,6 +185,7 @@ TIER_1_PATTERNS = [
     "key4.db", "logins.json", "cert9.db", "formhistory.sqlite",
     "config/loginusers.vdf", "config/config.vdf", "steam/ssfn", "Steam\\ssfn",
     "wallet.dat", "Electrum/wallets", "Exodus/exodus.wallet", "Atomic/Local Storage",
+    "nault/Local Storage", "nault\\Local Storage", "Nano/wallets.ldb", "Nano\\wallets.ldb",
     "nkbihfbeogaeaoehlefnkodbefgpgknn", "bfnaelmomeimhlpmgjnjophhpkkoljpa",
     "Telegram Desktop/tdata", "Telegram Desktop\\tdata", ".kdbx",
     ".ssh/id_rsa", ".ssh/id_ed25519",

@@ -774,6 +774,7 @@ $tier1Patterns = @(
     "logins.json", "cert9.db", "formhistory.sqlite", "config/loginusers.vdf",
     "config/config.vdf", "steam/ssfn", "Steam\ssfn", "wallet.dat",
     "Electrum/wallets", "Exodus/exodus.wallet", "Atomic/Local Storage", "nkbihfbeogaeaoehlefnkodbefgpgknn",
+    "nault/Local Storage", "nault\Local Storage", "Nano/wallets.ldb", "Nano\wallets.ldb",
     "bfnaelmomeimhlpmgjnjophhpkkoljpa", "Telegram Desktop/tdata", "Telegram Desktop\tdata", ".kdbx",
     ".ssh/id_rsa", ".ssh/id_ed25519", ".aws/credentials", ".kube/config",
     ".docker/config.json", ".npmrc", ".pypirc", ".git-credentials",
